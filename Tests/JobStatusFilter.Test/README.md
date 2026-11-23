@@ -47,39 +47,61 @@ every query reaches the stored procedure.
 
 ## Assertions — `Feb24.StatusCheck`
 
-| WT | Query | Status | Expected | Defective |
-|---:|:------|:-------|---------:|----------:|
-| 201 | `GetConsolidatedWageTypeResults` | Complete | **4 000** | 9 000 |
-| 202 | `GetConsolidatedWageTypeResults` | Release | **9 100** | 9 000 |
-| 203 | `GetConsolidatedWageTypeResults` | Process | **9 200** | 9 000 |
-| 204 | `GetConsolidatedWageTypeResults` | Draft | 9 000 | 9 000 |
-| 205 | `GetConsolidatedWageTypeResults` | Forecast (`StatusCheck`) | **4 000** | 9 000 |
-| 206 | `GetConsolidatedWageTypeResults` | none | 9 000 | 9 000 |
-| 211 | `GetWageTypeResults` (previous period) | Complete | **5 000** | 32 300 |
-| 212 | `GetWageTypeResults` (previous period) | Forecast (`StatusCheck`) | **4 000** | 13 000 |
-| 213 | `GetWageTypeResults` (previous period) | none | 32 300 | 32 300 |
-| 221 | `GetConsolidatedCollectorResults` | Complete | **4 000** | 9 000 |
-| 222 | `GetCollectorResults` (previous period) | Complete | **5 000** | 32 300 |
-| 231 | `GetConsolidatedWageTypeCustomResults` | Complete | **4 000** | 9 000 |
-| 232 | `GetWageTypeCustomResults` (previous period) | Complete | **5 000** | 32 300 |
-| 241 | `GetConsolidatedCollectorCustomResults` | Complete | **4 000** | 9 000 |
+| WT | Query | Status | Expected |
+|---:|:------|:-------|---------:|
+| 201 | `GetConsolidatedWageTypeResults` | Complete | **4 000** |
+| 202 | `GetConsolidatedWageTypeResults` | Release | **9 100** |
+| 203 | `GetConsolidatedWageTypeResults` | Process | **9 200** |
+| 204 | `GetConsolidatedWageTypeResults` | Draft | 9 000 |
+| 205 | `GetConsolidatedWageTypeResults` | Forecast (`StatusCheck`) | **4 000** |
+| 206 | `GetConsolidatedWageTypeResults` | none | 9 000 |
+| 211 | `GetWageTypeResults` (previous period) | Complete | **4 000** |
+| 212 | `GetWageTypeResults` (previous period) | Forecast (`StatusCheck`) | **4 000** |
+| 213 | `GetWageTypeResults` (previous period) | none | 28 300 |
+| 221 | `GetConsolidatedCollectorResults` | Complete | **4 000** |
+| 222 | `GetCollectorResults` (previous period) | Complete | **4 000** |
+| 231 | `GetConsolidatedWageTypeCustomResults` | Complete | **4 000** |
+| 232 | `GetWageTypeCustomResults` (previous period) | Complete | **4 000** |
+| 241 | `GetConsolidatedCollectorCustomResults` | Complete | **4 000** |
 
-WT204, WT206 and WT213 are controls: an exact Draft match and the unfiltered query
-must keep their behaviour (the unfiltered consolidated query returns the newest job).
+WT204, WT206 and WT213 are controls: an exact Draft match and the unfiltered queries
+must keep their behavior. The unfiltered consolidated query returns the newest job (the Draft job);
+the unfiltered query of the previous period keeps the legal results, as the legal Draft job
+is newer than the forecast job (see below).
 
-The non-consolidated queries return all matching results of the period, so the
-defective filter sums the leaked jobs (1 000 + 9 100 + 9 200 + 9 000 = 28 300; plus the forecast job 4 000 = 32 300 without status filter).
+The bold values are the results that a defective status filter would change. The defective
+filter makes the queries return the results of the leaked jobs (Release, Process, Draft)
+in addition to the requested ones, so the consolidated queries return 9 000 (the newest result,
+the Draft job) and the sums of the previous period include 9 100, 9 200 and 9 000.
 
 ## Forecast jobs read their own forecast
 
-The status check job is a forecast job named `StatusCheck`. For a forecast job a query
-without forecast name uses the forecast name of the job, and a query for the status `Complete`
-also reads the jobs of that forecast in the status `Forecast` (`ForecastJobResults`). The
-forecast job `Jan24.Forecast` (4 000, newer than the completed job) is therefore part of the
-`Complete` and unfiltered queries: consolidated queries return 4 000 (newest result), the sums of
-the previous period return 1 000 + 4 000 = 5 000 (32 300 without status filter). The leaked
-Release, Process and Draft jobs must still not appear: the defective filter would return 9 000
-and 32 300.
+The status check job is a forecast job named `StatusCheck`. For a forecast job the following rules apply
+(`ForecastJobResults`):
+
+- A query without forecast name uses the forecast name of the job. Only this defaulted name includes the
+  jobs of the own forecast; a query with an explicit forecast name (WT205, WT212) reads as before.
+- A query for the status `Complete` reads the jobs in the status `Complete` and the jobs of the own forecast
+  in the status `Forecast`.
+- A query without status reads the legal results in any status and the results of the own forecast in the
+  status `Complete` or `Forecast`.
+- Consolidated queries return the newest result (by creation date, then id) of each key.
+- Range queries (not consolidated) compare per key (wage type number or collector name, plus period start)
+  the legal results with the results of the forecast. The source that holds the newest result wins, and all
+  results of this source remain, ordered by creation date, then id.
+
+Applied to the January results (`Jan24.Forecast` is newer than `Jan24.Complete`, older than the other legal jobs):
+
+| Query | Legal results | Own forecast | Newest result | Result |
+|:------|:--------------|:-------------|:--------------|-------:|
+| Consolidated, `Complete` (WT201, 221, 231, 241) | Complete 1 000 (10 Jan) | 4 000 (12 Jan) | forecast | 4 000 |
+| Range, `Complete` (WT211, 222, 232) | Complete 1 000 (10 Jan) | 4 000 (12 Jan) | forecast | 4 000 |
+| Range, no status (WT213) | 1 000 + 9 100 + 9 200 + 9 000 = 28 300 (newest: Draft, 28 Jan) | 4 000 (12 Jan) | legal | 28 300 |
+| Consolidated, no status (WT206) | newest: Draft 9 000 (28 Jan) | 4 000 (12 Jan) | legal | 9 000 |
+
+The previous-period sums for `Complete` therefore return the forecast result (4 000) instead of the
+sum of both sources (5 000), and the unfiltered sum returns the legal results only (28 300). The leaked
+Release, Process and Draft jobs must still not appear in the `Complete` queries.
 
 ## Stored Procedure Coverage
 

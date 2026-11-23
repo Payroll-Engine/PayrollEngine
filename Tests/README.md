@@ -198,9 +198,9 @@ Both jobs use `forecast = "Forecast2022"`.
 
 | Query (Feb) | Status | Expected | Bitwise subset match |
 |:--|:--|--:|--:|
-| Consolidated wage type / collector / custom results | `Complete` | 1 000 | 9 000 (newer Draft) |
+| Consolidated wage type / collector / custom results | `Complete` | 4 000 (newer forecast job) | 9 000 (newer Draft) |
 | Consolidated wage type results | `Forecast` | 4 000 | 9 000 (newer Draft) |
-| Wage type / collector / custom results (previous period) | `Complete` | 1 000 | 28 300 (all legal jobs) |
+| Wage type / collector / custom results (previous period) | `Complete` | 4 000 (newer forecast job) | 28 300 (all legal jobs) |
 
 Covers 7 of the 9 result stored procedures (`GetCollectorCustomResults` and `GetConsolidatedPayrunResults` have no scripting query).  
 **Has own README:** `JobStatusFilter.Test/README.md`  
