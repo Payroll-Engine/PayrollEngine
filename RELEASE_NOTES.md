@@ -1,5 +1,59 @@
 # Payroll Engine — Release Notes
 
+## v1.3.1 - Nov 2026
+
+### Highlights
+
+* **Behavior change — forecast jobs** — a forecast job reads the results of its own forecast in payrun result queries. Legal jobs are unchanged. Scripts that read results of earlier periods or runs from a forecast job can return different values than with 1.3.0 (see [Backend](#backend))
+* **Tenant isolation hardening** — objects of regulations are readable only for tenants that own the regulation or consume it through a regulation share, changes only for the owner, and nested objects must belong to the regulation in the route (see [Security](#security))
+* **Payroll Console exit codes** — an unknown command or an unhandled error ends with exit code `-1` instead of `0` (see [Payroll Console](#payroll-console))
+
+### Backend
+
+**Behavior change — forecast jobs.** The rules below apply to payrun jobs with a forecast name. Payrun jobs without a forecast name (legal jobs) read results as before 1.3.0. The database schema (1.2.0) and the stored procedures are unchanged; no database update is required.
+
+* **Forecast name** — a forecast job uses its forecast name as the default of every payrun result query (wage type, collector and custom results, including the consolidated queries). A query that sets a forecast name explicitly is not changed: it matches that name as before and reads no additional jobs
+* **Status `Complete`** — with the default forecast name, a query for completed results also reads the jobs of the own forecast in status `Forecast`. Both reads are merged; this takes a second stored procedure call for each such query in a forecast job
+* **Query without status** — a query without a status reads the legal jobs in any status and the jobs of the own forecast in the status `Complete` or `Forecast`. Jobs of the forecast in other states, such as `Draft` or `Abort`, are not read. The query takes one call for the legal jobs and one for each of the two forecast states
+* **Same period in legal and forecast jobs** — a range query used to return the legal results only. It now returns, per wage type number or collector name and period start, the rows of the source (legal or forecast) that holds the newest result (`Created`, then `Id`). All rows of that source for the period are kept, as a source can hold several rows per period, for example from retro jobs. A wage type with a legal result of 1,000 and a result of the own forecast of 4,000 that is newer yields 4,000, not 1,000 and not their sum
+* **Consolidated queries** — a query without a consolidation key returns the newest result per key, as the consolidated stored procedures do
+* **Order** — range query results are ordered by `Created`, then `Id`
+* **Tags** — tag filters apply to each read before the results are merged: only results that match the tags take part in the choice of the newest source
+* **Forecast names** — whether forecast jobs are included compares the forecast names case-sensitively. An explicit forecast name is matched by the database according to its collation, as before
+* **Completed status** — a forecast job without `completedJobStatus` ends in status `Forecast`; before it stayed in `Draft`, so the next job of the forecast did not see it. An explicitly requested status is applied as before; a legal job without status still ends in `Draft`
+* **Caches** — the cycle and consolidated caches of a forecast job serve only queries with the parameters of the preload (forecast name and status); other queries read the database, so a cached read and a direct read return the same rows
+* **Retro** — `GetRetroWageTypeResults` in a forecast job returns retro deltas of the forecast; before it returned none. The difference chain takes the newest source per period as above
+* **Repeated forecast run** — a forecast run of a period sees the results of the first run of the same period and forecast. A script that reads previously paid values (for example the last wage type result of a period) counts the first run in a repeated forecast run. Check such scripts before they run in forecast jobs
+
+**Fixes**
+
+* The regulation list returns the number of items that matches the list: the count of a paged regulation query includes the shared regulations the tenant consumes, as the list does
+* `GET` of a regulation case field binds the case field id of the route (`.../cases/{caseId}/fields/{fieldId}`); the action declared the id as `caseFieldId`, so the id of the route was not bound. The OpenAPI document names the path parameter `fieldId`
+* Retro payrun jobs of a forecast whose name contains a single quote no longer break the job filter; the quote is escaped
+* The action parser no longer fails on an action line that produces no code
+
+### Security
+
+Regulation objects are read and changed through the tenant routes `api/tenants/{tenantId}/regulations/{regulationId}/...`. 1.3.1 closes cross-tenant access on these routes:
+
+* A regulation is visible to a tenant if the tenant owns it, or if it is a shared regulation and the tenant has a regulation share for it (matched by the regulation name, so one share covers all versions). Regulation queries and counts return only visible regulations
+* Reading an object below a regulation route requires a visible regulation; changing an object requires a regulation of the route tenant. A regulation that is not visible answers `404`. A tenant that consumes a shared regulation without a regulation share no longer reads it: check the regulation shares of consumer tenants before updating
+* An object below a regulation (case field, lookup value, report parameter, report template, report attribute, audit) must belong to its parent object in the route, up to the regulation of the route. A mismatch answers `404` for reads and changes
+* Ids in the routes are positive decimal numbers only; other notations of a number (for example hexadecimal or signed) are rejected
+* Report queries of report scripts require a visible regulation
+* Report attributes and the rebuild of script objects check the parent object
+* Tenant authorization is also applied to the report, audit and webhook message controllers
+
+### Payroll Console
+
+* An unknown command (for example a command of an extension that is not installed) and any unhandled exception end with exit code `-1` (`GenericError`); before, the console ended with exit code `0`, so a pipeline step looked successful. The error handling runs in `CommandRunner`; `ProgramEnd` runs after an error as well and waits for a key only in the wait mode the console is started with
+
+### Apps
+
+The Backend is released as 1.3.1. The REST API routes, the Scripting API, and the database schema (1.2.0) are unchanged. The Payroll Console change is described above.
+
+**Behavior changes** — forecast jobs and tenant isolation, see [Backend](#backend) and [Security](#security). Legal jobs and requests of a tenant on its own objects are unchanged.
+
 ## v1.3.0 - Nov 2026
 
 ### Highlights
