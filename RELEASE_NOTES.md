@@ -50,7 +50,7 @@ Regulation objects are read and changed through the tenant routes `api/tenants/{
 
 ### Apps
 
-The Backend is released as 1.3.1. The REST API routes, the Scripting API, and the database schema (1.2.0) are unchanged. The Payroll Console change is described above.
+The Backend and the Payroll Console are released as 1.3.1. The REST API routes, the Scripting API, and the database schema (1.2.0) are unchanged.
 
 **Behavior changes** — forecast jobs and tenant isolation, see [Backend](#backend) and [Security](#security). Legal jobs and requests of a tenant on its own objects are unchanged.
 
