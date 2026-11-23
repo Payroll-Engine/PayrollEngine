@@ -392,20 +392,20 @@
           "employeeIdentifier": "lena.vogel@jobstatusfilter.test",
           "wageTypeResults": [
             { "wageTypeNumber": 101, "value": 2000 },
-            { "wageTypeNumber": 201, "value": 1000 },
+            { "wageTypeNumber": 201, "value": 4000 },
             { "wageTypeNumber": 202, "value": 9100 },
             { "wageTypeNumber": 203, "value": 9200 },
             { "wageTypeNumber": 204, "value": 9000 },
             { "wageTypeNumber": 205, "value": 4000 },
             { "wageTypeNumber": 206, "value": 9000 },
-            { "wageTypeNumber": 211, "value": 1000 },
+            { "wageTypeNumber": 211, "value": 5000 },
             { "wageTypeNumber": 212, "value": 4000 },
-            { "wageTypeNumber": 213, "value": 28300 },
-            { "wageTypeNumber": 221, "value": 1000 },
-            { "wageTypeNumber": 222, "value": 1000 },
-            { "wageTypeNumber": 231, "value": 1000 },
-            { "wageTypeNumber": 232, "value": 1000 },
-            { "wageTypeNumber": 241, "value": 1000 }
+            { "wageTypeNumber": 213, "value": 32300 },
+            { "wageTypeNumber": 221, "value": 4000 },
+            { "wageTypeNumber": 222, "value": 5000 },
+            { "wageTypeNumber": 231, "value": 4000 },
+            { "wageTypeNumber": 232, "value": 5000 },
+            { "wageTypeNumber": 241, "value": 4000 }
           ]
         }
       ]

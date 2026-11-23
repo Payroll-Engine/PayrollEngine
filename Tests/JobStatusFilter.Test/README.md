@@ -49,26 +49,37 @@ every query reaches the stored procedure.
 
 | WT | Query | Status | Expected | Defective |
 |---:|:------|:-------|---------:|----------:|
-| 201 | `GetConsolidatedWageTypeResults` | Complete | **1 000** | 9 000 |
+| 201 | `GetConsolidatedWageTypeResults` | Complete | **4 000** | 9 000 |
 | 202 | `GetConsolidatedWageTypeResults` | Release | **9 100** | 9 000 |
 | 203 | `GetConsolidatedWageTypeResults` | Process | **9 200** | 9 000 |
 | 204 | `GetConsolidatedWageTypeResults` | Draft | 9 000 | 9 000 |
 | 205 | `GetConsolidatedWageTypeResults` | Forecast (`StatusCheck`) | **4 000** | 9 000 |
 | 206 | `GetConsolidatedWageTypeResults` | none | 9 000 | 9 000 |
-| 211 | `GetWageTypeResults` (previous period) | Complete | **1 000** | 28 300 |
+| 211 | `GetWageTypeResults` (previous period) | Complete | **5 000** | 32 300 |
 | 212 | `GetWageTypeResults` (previous period) | Forecast (`StatusCheck`) | **4 000** | 13 000 |
-| 213 | `GetWageTypeResults` (previous period) | none | 28 300 | 28 300 |
-| 221 | `GetConsolidatedCollectorResults` | Complete | **1 000** | 9 000 |
-| 222 | `GetCollectorResults` (previous period) | Complete | **1 000** | 28 300 |
-| 231 | `GetConsolidatedWageTypeCustomResults` | Complete | **1 000** | 9 000 |
-| 232 | `GetWageTypeCustomResults` (previous period) | Complete | **1 000** | 28 300 |
-| 241 | `GetConsolidatedCollectorCustomResults` | Complete | **1 000** | 9 000 |
+| 213 | `GetWageTypeResults` (previous period) | none | 32 300 | 32 300 |
+| 221 | `GetConsolidatedCollectorResults` | Complete | **4 000** | 9 000 |
+| 222 | `GetCollectorResults` (previous period) | Complete | **5 000** | 32 300 |
+| 231 | `GetConsolidatedWageTypeCustomResults` | Complete | **4 000** | 9 000 |
+| 232 | `GetWageTypeCustomResults` (previous period) | Complete | **5 000** | 32 300 |
+| 241 | `GetConsolidatedCollectorCustomResults` | Complete | **4 000** | 9 000 |
 
 WT204, WT206 and WT213 are controls: an exact Draft match and the unfiltered query
 must keep their behaviour (the unfiltered consolidated query returns the newest job).
 
 The non-consolidated queries return all matching results of the period, so the
-defective filter sums the leaked jobs (1 000 + 9 100 + 9 200 + 9 000 = 28 300).
+defective filter sums the leaked jobs (1 000 + 9 100 + 9 200 + 9 000 = 28 300; plus the forecast job 4 000 = 32 300 without status filter).
+
+## Forecast jobs read their own forecast
+
+The status check job is a forecast job named `StatusCheck`. For a forecast job a query
+without forecast name uses the forecast name of the job, and a query for the status `Complete`
+also reads the jobs of that forecast in the status `Forecast` (`ForecastJobResults`). The
+forecast job `Jan24.Forecast` (4 000, newer than the completed job) is therefore part of the
+`Complete` and unfiltered queries: consolidated queries return 4 000 (newest result), the sums of
+the previous period return 1 000 + 4 000 = 5 000 (32 300 without status filter). The leaked
+Release, Process and Draft jobs must still not appear: the defective filter would return 9 000
+and 32 300.
 
 ## Stored Procedure Coverage
 
