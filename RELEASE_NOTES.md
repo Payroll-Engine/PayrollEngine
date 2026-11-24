@@ -6,7 +6,7 @@
 
 * **Behavior change — forecast jobs** — a forecast job reads the results of its own forecast in payrun result queries. Legal jobs are unchanged. Scripts that read results of earlier periods or runs from a forecast job can return different values than with 1.3.0 (see [Backend](#backend))
 * **Tenant isolation hardening** — objects of regulations are readable only for tenants that own the regulation or consume it through a regulation share, changes only for the owner, and nested objects must belong to the regulation in the route (see [Security](#security))
-* **Payroll Console exit codes** — an unknown command or an unhandled error ends with exit code `-1` instead of `0` (see [Payroll Console](#payroll-console))
+* **Behavior change — Payroll Console exit codes** — an unknown command or an unhandled error ends with exit code `-1` instead of `0` (see [Payroll Console](#payroll-console))
 * **Behavior change — Payroll Console log location** — the console writes its log file to a fixed folder of the current user instead of the folder `logs` of the working directory (see [Payroll Console](#payroll-console))
 * **Lex packages** — the Payroll Console packs, installs, lists and removes lex packages (`.lexpkg`) with the new commands `LexPack`, `LexInstall`, `LexPackages` and `LexUninstall`, and compares two package versions with `LexDiff` (see [Payroll Console](#payroll-console))
 * **Server packages** — the Payroll Console installs, lists, configures and removes server packages (`.mcppkg`) with the new commands `McpInstall`, `McpServers`, `McpConfig` and `McpUninstall` (see [Payroll Console](#payroll-console))
@@ -49,7 +49,9 @@ Regulation objects are read and changed through the tenant routes `api/tenants/{
 
 ### Payroll Console
 
-* An unknown command (for example a command of an extension that is not installed) and any unhandled exception end with exit code `-1` (`GenericError`); before, the console ended with exit code `0`, so a pipeline step looked successful. The error handling runs in `CommandRunner`; `ProgramEnd` runs after an error as well and waits for a key only in the wait mode the console is started with
+**Behavior change — exit codes.** An unknown command (for example a command of an extension that is not installed) and any unhandled exception end with exit code `-1` (`GenericError`); before, the console ended with exit code `0`, so a pipeline step looked successful. Scripts and pipelines that treated exit code `0` after such an error as success now see a failure. Commands that end normally keep their exit codes.
+
+* The error handling runs in `CommandRunner`; `ProgramEnd` runs after an error as well and waits for a key only in the wait mode the console is started with
 
 **Behavior change — log location.** The log file location is now set in the code of the console. The shipped `appsettings.json` no longer contains the file path of the log (`path`) and the unused key `pathWindows`.
 
@@ -78,11 +80,24 @@ Regulation objects are read and changed through the tenant routes `api/tenants/{
 * **Package store** — as for lex packages. Because a server package contains a program, a network drive (Windows) is rejected as store folder in addition to relative and network paths (exit code `5`)
 * **File type** — the registration scripts also register `.mcppkg`: opening a package runs `McpInstall "<file>" /wait`. Registration adds no script to a package. Run the script again to register `.mcppkg` on an existing installation
 
+### Lex
+
+`PayrollEngine.Lex` 1.3.1 adds the packaging of lex packages. Existing public signatures are unchanged.
+
+* New namespace `PayrollEngine.Lex.Packaging` — create, read, install, list, verify, remove and compare lex packages (`LexPackageBuilder`, `PackageInstaller`, `LexPackageStore`, `LexPackageDiff`) and handle server packages (`ServerPackageStore`, `ServerPackageManifest`); the Payroll Console commands are thin wrappers over it
+* `SnapshotLexInfo` (new) — maps a snapshot to the answer model of `ILexSource`: a snapshot is a sealed state, so its state and the state of every entry are `Current`
+* `StoreLexSource` (new, `ILexSource`) — reads the snapshots of the lex packages installed in a package store; versions without installation record are skipped, damaged versions are listed with their error
+* Schema `lex-package.schema.json` (embedded resource) for the package declaration `lex-package.json`; the Payroll Console ships it as `PayrollEngine.LexPackage.schema.json` in `Schemas`
+
+### MCP
+
+* `PayrollEngine.Mcp.Tools` 1.3.1 — version and reference change only (reference to `PayrollEngine.Lex` 1.3.1); tools and behavior are unchanged
+
 ### Apps
 
 The Backend and the Payroll Console are released as 1.3.1. The REST API routes, the Scripting API, and the database schema (1.2.0) are unchanged.
 
-**Behavior changes** — forecast jobs and tenant isolation, see [Backend](#backend) and [Security](#security); the location of the Payroll Console log file, see [Payroll Console](#payroll-console). Legal jobs and requests of a tenant on its own objects are unchanged.
+**Behavior changes** — forecast jobs and tenant isolation, see [Backend](#backend) and [Security](#security); the location of the Payroll Console log file and the exit code `-1` (instead of `0`) for an unknown command or an unhandled error, see [Payroll Console](#payroll-console). Legal jobs and requests of a tenant on its own objects are unchanged.
 
 ## v1.3.0 - Nov 2026
 
