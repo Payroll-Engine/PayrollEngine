@@ -7,6 +7,9 @@
 * **Behavior change — forecast jobs** — a forecast job reads the results of its own forecast in payrun result queries. Legal jobs are unchanged. Scripts that read results of earlier periods or runs from a forecast job can return different values than with 1.3.0 (see [Backend](#backend))
 * **Tenant isolation hardening** — objects of regulations are readable only for tenants that own the regulation or consume it through a regulation share, changes only for the owner, and nested objects must belong to the regulation in the route (see [Security](#security))
 * **Payroll Console exit codes** — an unknown command or an unhandled error ends with exit code `-1` instead of `0` (see [Payroll Console](#payroll-console))
+* **Behavior change — Payroll Console log location** — the console writes its log file to a fixed folder of the current user instead of the folder `logs` of the working directory (see [Payroll Console](#payroll-console))
+* **Lex packages** — the Payroll Console packs, installs, lists and removes lex packages (`.lexpkg`) with the new commands `LexPack`, `LexInstall`, `LexPackages` and `LexUninstall`, and compares two package versions with `LexDiff` (see [Payroll Console](#payroll-console))
+* **Server packages** — the Payroll Console installs, lists, configures and removes server packages (`.mcppkg`) with the new commands `McpInstall`, `McpServers`, `McpConfig` and `McpUninstall` (see [Payroll Console](#payroll-console))
 
 ### Backend
 
@@ -48,11 +51,38 @@ Regulation objects are read and changed through the tenant routes `api/tenants/{
 
 * An unknown command (for example a command of an extension that is not installed) and any unhandled exception end with exit code `-1` (`GenericError`); before, the console ended with exit code `0`, so a pipeline step looked successful. The error handling runs in `CommandRunner`; `ProgramEnd` runs after an error as well and waits for a key only in the wait mode the console is started with
 
+**Behavior change — log location.** The log file location is now set in the code of the console. The shipped `appsettings.json` no longer contains the file path of the log (`path`) and the unused key `pathWindows`.
+
+* **New default** — `<LocalApplicationData>/PayrollEngine/Console/logs/log-<yyyyMMdd>.log`: on Windows `%LOCALAPPDATA%\PayrollEngine\Console\logs`, on Linux `$XDG_DATA_HOME/PayrollEngine/Console/logs` or `~/.local/share/PayrollEngine/Console/logs`, on macOS `~/Library/Application Support/PayrollEngine/Console/logs`. The console no longer creates a folder `logs` in the working directory. Rolling (daily, 7 files) is unchanged
+* **Existing configuration** — a file path set in the `Serilog` section of `appsettings.json` applies as before, with the same meaning (a relative path is relative to the working directory). An `appsettings.json` of an earlier release that still contains `"path": "logs/log-.log"` therefore keeps writing to the working directory; remove the setting to use the new default
+* **Unusable folder** — if the default folder cannot be created, the console writes a warning to stderr and runs without a log file
+* Scripts or monitoring that read the log file from the working directory must use the new location
+
+**Lex packages.** A lex package (`.lexpkg`) delivers the frozen snapshots of data satellites as one file. The new commands need no backend connection; they are thin wrappers over the namespace `PayrollEngine.Lex.Packaging` of `PayrollEngine.Lex` 1.3.1.
+
+* `LexPack` — create a package from the declaration `lex-package.json` (`/dryrun`, `Output:`, `Evidence:`, `/schema`). The declaration schema is `PayrollEngine.LexPackage.schema.json` in `Schemas`. All findings of a rejected declaration are listed; a package file is never overwritten
+* `LexInstall` — install a package from a file, a file mask with one match or an `https` URL (`/dryrun`, `Store:`). The package is checked completely and becomes visible with one rename. A download sends the token of the environment variable `PAYROLL_ENGINE_PACKAGE_TOKEN`, if set, as bearer token to the host of the URL only; `http` URLs are rejected
+* `LexPackages` — list the installed packages and their state, `/verify` checks every installed file
+* `LexUninstall` — remove a version or all versions of a package
+* `LexDiff` — compare two versions of a package, given as a package identifier with two installed versions or as two package files (`Satellite:` limits the comparison to one satellite, `Store:` selects the package store). The output lists added, removed and changed satellites, entries (with the changed fields), sources and lookup index entries, sorted, with a summary. Only snapshots and lookup indexes are compared, so the evidence level of a package does not matter. Differences are no error (exit code `0`); a missing or invalid version or file and an unknown satellite are exit code `6`. The comparison is available to other tools as `LexPackageDiff` in `PayrollEngine.Lex`
+* **Package store** — `Store:` argument, else the environment variable `PAYROLL_ENGINE_PACKAGE_STORE`, else `<LocalApplicationData>/PayrollEngine/packages` of the user. Relative and network paths are rejected
+* **Exit codes** — the existing codes: `3` download failed, `5` invalid arguments or store, `6` invalid package, rejected declaration, not installed or unknown satellite, `-1` unexpected error
+* **File type** — `Register-PecmdExtension.ps1` (Windows) and `register-pecmd.sh` (Linux, macOS) also register `.lexpkg`: opening a package runs `LexInstall "<file>" /wait`. Unregistering removes both file types. Run the script again to register `.lexpkg` on an existing installation
+
+**Server packages.** A server package (`.mcppkg`) delivers a self-contained server program for one platform (`win-x64`, `linux-x64`, `osx-arm64`) with its context files and configuration profiles. The new commands install, list, configure and remove a package of this format; they need no backend connection and use the same package store as the lex packages (folder `mcp`).
+
+* `McpInstall` — install a package from a file, a file mask with one match or an `https` URL (`/dryrun`, `Store:`). The platform of the package must be the platform of the machine (exit code `6` otherwise); a package of another platform line than the console is installed with a warning. Files, hashes, sizes and profiles are checked completely before the package becomes visible; a profile that contains credentials is rejected. The same version with other content is rejected. Downloads follow the rules of `LexInstall`
+* `McpServers` — list the installed packages with platform, profiles and state, `/verify` checks every installed file
+* `McpConfig` — check every file of the installed version, then write the entry for the configuration of an MCP client (`Client:mcpServers` or `Client:vscode`, `PackageId:`, `Version:`, `Output:` for a new file). The entry holds the absolute program path and the environment of the profile; a secret of the profile is only a placeholder, the command never writes an API key and changes no client configuration
+* `McpUninstall` — remove a version or all versions of a package; a version in use stays (exit code `-1`)
+* **Package store** — as for lex packages. Because a server package contains a program, a network drive (Windows) is rejected as store folder in addition to relative and network paths (exit code `5`)
+* **File type** — the registration scripts also register `.mcppkg`: opening a package runs `McpInstall "<file>" /wait`. Registration adds no script to a package. Run the script again to register `.mcppkg` on an existing installation
+
 ### Apps
 
 The Backend and the Payroll Console are released as 1.3.1. The REST API routes, the Scripting API, and the database schema (1.2.0) are unchanged.
 
-**Behavior changes** — forecast jobs and tenant isolation, see [Backend](#backend) and [Security](#security). Legal jobs and requests of a tenant on its own objects are unchanged.
+**Behavior changes** — forecast jobs and tenant isolation, see [Backend](#backend) and [Security](#security); the location of the Payroll Console log file, see [Payroll Console](#payroll-console). Legal jobs and requests of a tenant on its own objects are unchanged.
 
 ## v1.3.0 - Nov 2026
 

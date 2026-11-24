@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://payrollengine.org/schemas/lex-package/v1.json",
+  "title": "lex-package.json — PayrollEngine Lex Package Declaration",
+  "description": "Declaration of a lex package in a regulation repository, next to regulation-package.json of the base regulation. Read strictly: unknown properties are errors. Paths are relative to the declaration, may contain '..' and use '\\' or '/'; absolute paths are not permitted.",
+  "type": "object",
+  "required": ["schema", "packageId", "version", "satellites"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URI for IDE validation; ignored"
+    },
+    "schema": {
+      "type": "integer",
+      "const": 1,
+      "description": "Format version"
+    },
+    "packageId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Package identifier; recommended: the package identifier of the regulation with the suffix .Lex",
+      "examples": ["Example.Regulation.XX.Lex"]
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+(\\.\\d+){1,3}(-[0-9A-Za-z][0-9A-Za-z.-]*)?$",
+      "description": "Package version: two to four numeric parts and an optional pre-release suffix; the version of the regulation packages",
+      "examples": ["2026.1", "2026.1-beta.3"]
+    },
+    "regulation": {
+      "type": "string",
+      "minLength": 1,
+      "default": "regulation-package.json",
+      "description": "Path of regulation-package.json of the base regulation; provides regulation.packageId and regulation.name of the manifest"
+    },
+    "satelliteRoot": {
+      "type": "string",
+      "minLength": 1,
+      "default": "..",
+      "description": "Folder of the satellite folders"
+    },
+    "satellites": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Names of the satellite folders; each satellite provides .lex/lex.json, .lex/snapshot.json, regulation-package.json and the Regulation folder",
+      "examples": [["Data.Tax.2025", "Data.Tax.2026"]]
+    },
+    "evidence": {
+      "type": "string",
+      "enum": ["snapshot", "evidence"],
+      "default": "snapshot",
+      "description": "Evidence level: snapshot (snapshots, lookup indexes and content files) or evidence (additionally all evidence documents)"
+    },
+    "omittedFiles": {
+      "type": "array",
+      "description": "Evidence level evidence only: evidence documents left out individually; ignored with evidence level snapshot",
+      "items": {
+        "type": "object",
+        "required": ["satellite", "fileName", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "satellite": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Satellite name"
+          },
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "File name as listed in the snapshot"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Reason why the document is left out"
+          }
+        }
+      }
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path of a license file; packed as LICENSE.txt"
+    }
+  }
+}
