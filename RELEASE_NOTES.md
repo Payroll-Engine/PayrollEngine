@@ -10,6 +10,7 @@
 * **Behavior change — Payroll Console log location** — the console writes its log file to a fixed folder of the current user instead of the folder `logs` of the working directory (see [Payroll Console](#payroll-console))
 * **Lex packages** — the Payroll Console packs, installs, lists and removes lex packages (`.lexpkg`) with the new commands `LexPack`, `LexInstall`, `LexPackages` and `LexUninstall`, and compares two package versions with `LexDiff` (see [Payroll Console](#payroll-console))
 * **Server packages** — the Payroll Console installs, lists, configures and removes server packages (`.mcppkg`) with the new commands `McpInstall`, `McpServers`, `McpConfig` and `McpUninstall` (see [Payroll Console](#payroll-console))
+* **Extension packages** — the Payroll Console installs and removes console extensions from a package (zip) with the new commands `ExtensionInstall` and `ExtensionUninstall`, without the sources of the extension (see [Payroll Console](#payroll-console))
 
 ### Backend
 
@@ -80,6 +81,14 @@ Regulation objects are read and changed through the tenant routes `api/tenants/{
 * `McpUninstall` — remove a version or all versions of a package; a version in use stays (exit code `-1`)
 * **Package store** — as for lex packages. Because a server package contains a program, a network drive (Windows) is rejected as store folder in addition to relative and network paths (exit code `5`)
 * **File type** — the registration scripts also register `.mcppkg`: opening a package runs `McpInstall "<file>" /wait`. Registration adds no script to a package. Run the script again to register `.mcppkg` on an existing installation
+
+**Extension packages.** An extension package is a zip file with the content of an extension folder, `extension.json` in its root. The new commands need no backend connection; the extension API (1.2) is unchanged.
+
+* `ExtensionInstall` — install a package from a file or a file mask with one match (`/overwrite`, `/dryrun`). The package is extracted into a staging folder and checked completely (manifest, console extension API, every file hash, undeclared files, entries outside of the folder) before the extension becomes visible. Another installed version, or changed installed files, are replaced only with `/overwrite`; a failed replacement restores the previous extension. The same version with the same files is reported as `AlreadyInstalled`. A running console keeps the version it has loaded; its next start loads the installed version
+* `ExtensionUninstall` — remove an extension by name
+* For both commands the console loads no extension. Within a command file the extensions are loaded, and replacing or removing a loaded extension is rejected
+* The extension loader ignores folders in `extensions` whose name starts with a dot (staging and backup folders of the installation)
+* **Exit codes** — `5` invalid arguments, `6` invalid package, another installed version without `/overwrite` or extension not installed, `-1` extension folder in use
 
 ### Lex
 
