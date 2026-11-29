@@ -1,21 +1,38 @@
 name: Orchestrate Libs
 
 # ─────────────────────────────────────────────────────────────────────
-# Lib Orchestrator — OSS Libraries (Wave 1 → 2 → 3 → 4 → M)
+# Lib Orchestrator — OSS Libraries in three version lines
 #
-# Publishes all 10 PE library packages to GitHub Packages.
-# After this workflow completes, manually trigger sync-nuget-org.yml,
-# verify all packages on nuget.org, then trigger orchestrate-apps.yml.
+#   Platform  Core, Serilog, Document, Client.Core, Client.Scripting,
+#             Client.Test, Client.Services   (Wave 1 → 2 → 3 → 4)
+#   Lex       Lex                            (Wave L, no PE dependency)
+#   MCP       Mcp.Core, Mcp.Tools            (Wave M → M2)
 #
-# Fallback: orchestrate-release.yml (legacy, kept until post-Beta.4 cleanup)
+# A line is published only when its version is set. A line that is not
+# published serves as dependency with the version of Directory.Build.props
+# (Mcp.Core: PayrollEngineVersion, Mcp.Tools: LexVersion); the version guard
+# checks that this version is available on GitHub Packages.
+#
+# After this workflow completes, manually trigger sync-nuget-org.yml per
+# published line, verify the packages on nuget.org, then trigger
+# orchestrate-apps.yml.
 # ─────────────────────────────────────────────────────────────────────
 
 on:
   workflow_dispatch:
     inputs:
-      lib_version:
-        description: 'Library version — all 10 libs (e.g. 1.5.0 or 1.5.0-beta.1)'
-        required: true
+      platform_version:
+        description: 'Platform libraries version — Core … Client.Services (empty: not published)'
+        required: false
+        default: ''
+      lex_version:
+        description: 'Lex version (empty: not published)'
+        required: false
+        default: ''
+      mcp_version:
+        description: 'MCP libraries version — Mcp.Core, Mcp.Tools (empty: not published)'
+        required: false
+        default: ''
 permissions:
   contents: write
   packages: read
@@ -31,20 +48,43 @@ jobs:
   prepare:
     runs-on: ubuntu-latest
     outputs:
-      lib_version:           ${{ steps.resolve.outputs.lib_version }}
-      intended_lib_version:  ${{ steps.resolve.outputs.intended_lib_version }}
-      lib_prerelease:        ${{ steps.resolve.outputs.lib_prerelease }}
+      platform_version:     ${{ steps.resolve.outputs.platform_version }}
+      lex_version:          ${{ steps.resolve.outputs.lex_version }}
+      mcp_version:          ${{ steps.resolve.outputs.mcp_version }}
+      release_platform:     ${{ steps.resolve.outputs.release_platform }}
+      release_lex:          ${{ steps.resolve.outputs.release_lex }}
+      release_mcp:          ${{ steps.resolve.outputs.release_mcp }}
+      platform_prerelease:  ${{ steps.resolve.outputs.platform_prerelease }}
+      lex_prerelease:       ${{ steps.resolve.outputs.lex_prerelease }}
+      mcp_prerelease:       ${{ steps.resolve.outputs.mcp_prerelease }}
     steps:
       - name: Resolve parameters
         id: resolve
         run: |
-          echo "intended_lib_version=${{ inputs.lib_version }}" >> $GITHUB_OUTPUT
-          echo "lib_version=${{ inputs.lib_version }}" >> $GITHUB_OUTPUT
-
-          if [[ "${{ inputs.lib_version }}" == *-* ]]; then
-            echo "lib_prerelease=true" >> $GITHUB_OUTPUT
-          else
-            echo "lib_prerelease=false" >> $GITHUB_OUTPUT
+          ANY="false"
+          for LINE in platform lex mcp; do
+            case $LINE in
+              platform) RAW="${{ inputs.platform_version }}" ;;
+              lex)      RAW="${{ inputs.lex_version }}" ;;
+              mcp)      RAW="${{ inputs.mcp_version }}" ;;
+            esac
+            RAW="$(echo "${RAW}" | xargs)"
+            echo "${LINE}_version=${RAW}" >> $GITHUB_OUTPUT
+            if [ -n "${RAW}" ]; then
+              ANY="true"
+              echo "release_${LINE}=true" >> $GITHUB_OUTPUT
+            else
+              echo "release_${LINE}=false" >> $GITHUB_OUTPUT
+            fi
+            if [[ "${RAW}" == *-* ]]; then
+              echo "${LINE}_prerelease=true" >> $GITHUB_OUTPUT
+            else
+              echo "${LINE}_prerelease=false" >> $GITHUB_OUTPUT
+            fi
+          done
+          if [ "${ANY}" != "true" ]; then
+            echo "::error::Set at least one of platform_version, lex_version, mcp_version"
+            exit 1
           fi
 
       - name: Print release plan
@@ -52,86 +92,115 @@ jobs:
           echo "═══════════════════════════════════════════"
           echo "  Lib Orchestrator"
           echo "═══════════════════════════════════════════"
-          echo "  Version: ${{ inputs.lib_version }}"
-          echo "  Libraries:      Core, Serilog, Document, Client.Core,"
-          echo "                  Client.Scripting, Client.Test, Client.Services,"
-          echo "                  Lex, Mcp.Core, Mcp.Tools"
+          echo "  Platform: ${{ inputs.platform_version || '(not published)' }}"
+          echo "            Core, Serilog, Document, Client.Core,"
+          echo "            Client.Scripting, Client.Test, Client.Services"
+          echo "  Lex:      ${{ inputs.lex_version || '(not published)' }}"
+          echo "  MCP:      ${{ inputs.mcp_version || '(not published)' }}"
+          echo "            Mcp.Core, Mcp.Tools"
           echo "═══════════════════════════════════════════"
 
   # ═══════════════════════════════════════════════════════
   # VERSION GUARD
+  # Published lines: tag, release and package version must not exist.
+  # Lines not published: the dependency versions of Mcp.Core and Mcp.Tools
+  # (Directory.Build.props) must be available on GitHub Packages.
   # ═══════════════════════════════════════════════════════
   version-guard:
     needs: prepare
     runs-on: ubuntu-latest
     steps:
-      - name: Check lib versions across all 10 repos
+      - name: Check lib versions and dependencies
         uses: actions/github-script@v8
+        env:
+          PLATFORM_VERSION: ${{ needs.prepare.outputs.platform_version }}
+          LEX_VERSION: ${{ needs.prepare.outputs.lex_version }}
+          MCP_VERSION: ${{ needs.prepare.outputs.mcp_version }}
         with:
           github-token: ${{ secrets.PAT_DISPATCH }}
           script: |
             const org = '${{ env.ORG }}';
-            const version = '${{ needs.prepare.outputs.intended_lib_version }}';
-            const tag = `v${version}`;
+            const lines = {
+              platform: {
+                version: process.env.PLATFORM_VERSION,
+                repos: [
+                  'PayrollEngine.Core', 'PayrollEngine.Serilog', 'PayrollEngine.Document',
+                  'PayrollEngine.Client.Core', 'PayrollEngine.Client.Scripting',
+                  'PayrollEngine.Client.Test', 'PayrollEngine.Client.Services'
+                ]
+              },
+              lex: { version: process.env.LEX_VERSION, repos: ['PayrollEngine.Lex'] },
+              mcp: { version: process.env.MCP_VERSION, repos: ['PayrollEngine.Mcp.Core', 'PayrollEngine.Mcp.Tools'] }
+            };
             const errors = [];
 
-            const libs = [
-              'PayrollEngine.Core',
-              'PayrollEngine.Serilog',
-              'PayrollEngine.Document',
-              'PayrollEngine.Client.Core',
-              'PayrollEngine.Client.Scripting',
-              'PayrollEngine.Client.Test',
-              'PayrollEngine.Client.Services',
-              'PayrollEngine.Lex',
-              'PayrollEngine.Mcp.Core',
-              'PayrollEngine.Mcp.Tools'
-            ];
-
-            console.log(`\n📦 Version guard: ${version} across ${libs.length} repos\n`);
-
-            for (const repo of libs) {
-              // Git tag must not exist
+            const packageExists = async (pkg, version) => {
               try {
-                await github.rest.git.getRef({ owner: org, repo, ref: `tags/${tag}` });
-                errors.push(`${repo}: git tag '${tag}' already exists`);
-              } catch (e) { if (e.status !== 404) throw e; }
-
-              // GitHub Release must not exist
-              try {
-                await github.rest.repos.getReleaseByTag({ owner: org, repo, tag });
-                errors.push(`${repo}: GitHub Release '${tag}' already exists`);
-              } catch (e) { if (e.status !== 404) throw e; }
-
-              // NuGet.org — must not exist (checked via package name pattern)
-              // GitHub Packages — must not exist
-              try {
-                const pkgs = await github.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-                  package_type: 'nuget',
-                  package_name: repo.toLowerCase(),
-                  org,
-                  per_page: 100
+                const res = await github.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
+                  package_type: 'nuget', package_name: pkg.toLowerCase(), org, state: 'active', per_page: 100
                 });
-                if (pkgs.data.some(p => p.name === version)) {
-                  errors.push(`${repo}: NuGet version '${version}' already exists on GitHub Packages`);
-                }
+                return res.data.some(p => p.name === version);
               } catch (e) {
                 if (e.status === 401 || e.status === 403) throw e;
-                if (e.status !== 404) console.warn(`  ⚠️ ${repo}: ${e.message}`);
+                if (e.status !== 404) console.warn(`  ⚠️ ${pkg}: ${e.message}`);
+                return false;
               }
+            };
 
-              if (!errors.some(err => err.startsWith(repo))) {
-                console.log(`  ✅ ${repo}`);
+            // ── Published lines ───────────────────────────────────
+            for (const [name, line] of Object.entries(lines)) {
+              if (!line.version) {
+                console.log(`\n⏭️  ${name}: not published`);
+                continue;
+              }
+              const tag = `v${line.version}`;
+              console.log(`\n📦 ${name} ${line.version} (${line.repos.length} repos)`);
+              for (const repo of line.repos) {
+                try {
+                  await github.rest.git.getRef({ owner: org, repo, ref: `tags/${tag}` });
+                  errors.push(`${repo}: git tag '${tag}' already exists`);
+                } catch (e) { if (e.status !== 404) throw e; }
+                try {
+                  await github.rest.repos.getReleaseByTag({ owner: org, repo, tag });
+                  errors.push(`${repo}: GitHub Release '${tag}' already exists`);
+                } catch (e) { if (e.status !== 404) throw e; }
+                if (await packageExists(repo, line.version)) {
+                  errors.push(`${repo}: NuGet version '${line.version}' already exists on GitHub Packages`);
+                }
+                if (!errors.some(err => err.startsWith(repo))) {
+                  console.log(`  ✅ ${repo}`);
+                }
               }
             }
 
-            // Umbrella release must not exist
-            try {
-              await github.rest.repos.getReleaseByTag({
-                owner: org, repo: 'PayrollEngine', tag
-              });
-              errors.push(`PayrollEngine: umbrella release '${tag}' already exists`);
-            } catch (e) { if (e.status !== 404) throw e; }
+            // ── Dependencies of the MCP line ──────────────────────
+            if (lines.mcp.version) {
+              const readProp = async (repo, prop) => {
+                const res = await github.rest.repos.getContent({ owner: org, repo, path: 'Directory.Build.props' });
+                const text = Buffer.from(res.data.content, 'base64').toString('utf8');
+                const match = text.match(new RegExp(`<${prop}>([^<]+)</${prop}>`));
+                return match ? match[1].trim() : '';
+              };
+              const deps = [];
+              if (!lines.platform.version) {
+                deps.push({ pkg: 'PayrollEngine.Client.Core', version: await readProp('PayrollEngine.Mcp.Core', 'PayrollEngineVersion'),
+                            source: 'PayrollEngine.Mcp.Core PayrollEngineVersion' });
+              }
+              if (!lines.lex.version) {
+                deps.push({ pkg: 'PayrollEngine.Lex', version: await readProp('PayrollEngine.Mcp.Tools', 'LexVersion'),
+                            source: 'PayrollEngine.Mcp.Tools LexVersion' });
+              }
+              console.log('\n🔗 Dependencies of the MCP line');
+              for (const dep of deps) {
+                if (!dep.version || dep.version.includes('$(')) {
+                  errors.push(`${dep.source}: no fixed version in Directory.Build.props ('${dep.version}')`);
+                } else if (await packageExists(dep.pkg, dep.version)) {
+                  console.log(`  ✅ ${dep.pkg} ${dep.version} (${dep.source})`);
+                } else {
+                  errors.push(`${dep.pkg}: version ${dep.version} (${dep.source}) not found on GitHub Packages`);
+                }
+              }
+            }
 
             if (errors.length > 0) {
               core.setFailed([
@@ -140,11 +209,11 @@ jobs:
                 'Use a new version number or clean up existing artifacts.'
               ].join('\n'));
             } else {
-              console.log(`\n✅ Version ${version} is clean across all repos — safe to proceed\n`);
+              console.log('\n✅ Versions are clean — safe to proceed\n');
             }
 
   # ═══════════════════════════════════════════════════════
-  # BREAKING CHANGE GUARD — always runs (dry-run and live)
+  # BREAKING CHANGE GUARD — platform line only
   # Covers: Scripting API + Client Services API
   # Must run on windows-latest (script uses Windows path separators)
   # ═══════════════════════════════════════════════════════
@@ -153,7 +222,8 @@ jobs:
     if: |
       always() &&
       needs.prepare.result == 'success' &&
-      needs.version-guard.result == 'success'
+      needs.version-guard.result == 'success' &&
+      needs.prepare.outputs.release_platform == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -213,7 +283,7 @@ jobs:
           if-no-files-found: ignore
 
   # ═══════════════════════════════════════════════════════
-  # WAVE 1: PayrollEngine.Core
+  # PLATFORM — WAVE 1: PayrollEngine.Core
   # ═══════════════════════════════════════════════════════
   wave-1-core:
     needs: [prepare, version-guard, breaking-change-guard]
@@ -221,7 +291,8 @@ jobs:
       always() &&
       needs.prepare.result == 'success' &&
       needs.version-guard.result == 'success' &&
-      needs.breaking-change-guard.result == 'success'
+      needs.breaking-change-guard.result == 'success' &&
+      needs.prepare.outputs.release_platform == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: peter-evans/repository-dispatch@v4
@@ -230,12 +301,9 @@ jobs:
           repository: ${{ env.ORG }}/PayrollEngine.Core
           event-type: release
           client-payload: >-
-            {
-              "version": "${{ needs.prepare.outputs.lib_version }}",
-              "wave": "1",
-              "is_prerelease": "${{ needs.prepare.outputs.lib_prerelease }}",
-              "dry_run": "false"
-            }
+            {"version":"${{ needs.prepare.outputs.platform_version }}","wave":"1",
+             "is_prerelease":"${{ needs.prepare.outputs.platform_prerelease }}",
+             "dry_run":"false"}
 
   wait-wave-1:
     needs: [prepare, wave-1-core]
@@ -243,38 +311,40 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Wait for PayrollEngine.Core on GitHub Packages
+      - name: Wait for Wave 1 packages on GitHub Packages
         uses: actions/github-script@v8
+        env:
+          PKGS: payrollengine.core
+          VERSION: ${{ needs.prepare.outputs.platform_version }}
         with:
           github-token: ${{ secrets.PAT_DISPATCH }}
-          script: |
+          script: &wait-script |
             const org = '${{ env.ORG }}';
-            const version = '${{ needs.prepare.outputs.lib_version }}';
-            const pkg = 'payrollengine.core';
-            const maxAttempts = 60;
-            const delay = 15000;
-            let found = false;
-            for (let i = 0; i < maxAttempts && !found; i++) {
-              try {
-                const pkgs = await github.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-                  package_type: 'nuget', package_name: pkg, org, state: 'active', per_page: 100
-                });
-                found = pkgs.data.some(p => p.name === version);
-                if (found) console.log(`✅ ${pkg} ${version} available`);
-              } catch (e) {
-                if (e.status === 401 || e.status === 403) throw e;
-                if (e.status !== 404) console.warn(`⚠️ Attempt ${i+1}: ${e.message}`);
+            const version = process.env.VERSION;
+            for (const pkg of process.env.PKGS.split(',')) {
+              let found = false;
+              for (let i = 0; i < 60 && !found; i++) {
+                try {
+                  const res = await github.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
+                    package_type: 'nuget', package_name: pkg, org, state: 'active', per_page: 100
+                  });
+                  found = res.data.some(p => p.name === version);
+                  if (found) console.log(`✅ ${pkg} ${version} available`);
+                } catch (e) {
+                  if (e.status === 401 || e.status === 403) throw e;
+                  if (e.status !== 404) console.warn(`⚠️ ${pkg} attempt ${i+1}: ${e.message}`);
+                }
+                if (!found) {
+                  console.log(`⏳ Waiting for ${pkg}... (${i+1}/60)`);
+                  await new Promise(r => setTimeout(r, 15000));
+                }
               }
-              if (!found) {
-                console.log(`⏳ Attempt ${i+1}/${maxAttempts} — waiting for Core...`);
-                await new Promise(r => setTimeout(r, delay));
-              }
+              if (!found) throw new Error(`❌ Timeout: ${pkg} ${version}`);
             }
-            if (!found) throw new Error(`❌ Timeout: ${pkg} ${version}`);
             await new Promise(r => setTimeout(r, 10000));
 
   # ═══════════════════════════════════════════════════════
-  # WAVE 2: Serilog, Document, Client.Core, Lex (parallel)
+  # PLATFORM — WAVE 2: Serilog, Document, Client.Core (parallel)
   # ═══════════════════════════════════════════════════════
   wave-2-serilog:
     needs: [prepare, wait-wave-1]
@@ -287,8 +357,8 @@ jobs:
           repository: ${{ env.ORG }}/PayrollEngine.Serilog
           event-type: release
           client-payload: >-
-            {"version":"${{ needs.prepare.outputs.lib_version }}","wave":"2",
-             "is_prerelease":"${{ needs.prepare.outputs.lib_prerelease }}",
+            {"version":"${{ needs.prepare.outputs.platform_version }}","wave":"2",
+             "is_prerelease":"${{ needs.prepare.outputs.platform_prerelease }}",
              "dry_run":"false"}
 
   wave-2-document:
@@ -302,8 +372,8 @@ jobs:
           repository: ${{ env.ORG }}/PayrollEngine.Document
           event-type: release
           client-payload: >-
-            {"version":"${{ needs.prepare.outputs.lib_version }}","wave":"2",
-             "is_prerelease":"${{ needs.prepare.outputs.lib_prerelease }}",
+            {"version":"${{ needs.prepare.outputs.platform_version }}","wave":"2",
+             "is_prerelease":"${{ needs.prepare.outputs.platform_prerelease }}",
              "dry_run":"false"}
 
   wave-2-client-core:
@@ -317,73 +387,31 @@ jobs:
           repository: ${{ env.ORG }}/PayrollEngine.Client.Core
           event-type: release
           client-payload: >-
-            {"version":"${{ needs.prepare.outputs.lib_version }}","wave":"2",
-             "is_prerelease":"${{ needs.prepare.outputs.lib_prerelease }}",
-             "dry_run":"false"}
-
-  wave-2-lex:
-    needs: [prepare, wait-wave-1]
-    if: always() && needs.wait-wave-1.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: peter-evans/repository-dispatch@v4
-        with:
-          token: ${{ secrets.PAT_DISPATCH }}
-          repository: ${{ env.ORG }}/PayrollEngine.Lex
-          event-type: release
-          client-payload: >-
-            {"version":"${{ needs.prepare.outputs.lib_version }}","wave":"2",
-             "is_prerelease":"${{ needs.prepare.outputs.lib_prerelease }}",
+            {"version":"${{ needs.prepare.outputs.platform_version }}","wave":"2",
+             "is_prerelease":"${{ needs.prepare.outputs.platform_prerelease }}",
              "dry_run":"false"}
 
   wait-wave-2:
-    needs: [prepare, wave-2-serilog, wave-2-document, wave-2-client-core, wave-2-lex]
+    needs: [prepare, wave-2-serilog, wave-2-document, wave-2-client-core]
     if: |
       always() &&
       needs.wave-2-serilog.result == 'success' &&
       needs.wave-2-document.result == 'success' &&
-      needs.wave-2-client-core.result == 'success' &&
-      needs.wave-2-lex.result == 'success'
+      needs.wave-2-client-core.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Wait for Wave 2 packages on GitHub Packages
         uses: actions/github-script@v8
+        env:
+          PKGS: payrollengine.serilog,payrollengine.document,payrollengine.client.core
+          VERSION: ${{ needs.prepare.outputs.platform_version }}
         with:
           github-token: ${{ secrets.PAT_DISPATCH }}
-          script: |
-            const org = '${{ env.ORG }}';
-            const version = '${{ needs.prepare.outputs.lib_version }}';
-            const pkgs = [
-              'payrollengine.serilog',
-              'payrollengine.document',
-              'payrollengine.client.core',
-              'payrollengine.lex'
-            ];
-            for (const pkg of pkgs) {
-              let found = false;
-              for (let i = 0; i < 60 && !found; i++) {
-                try {
-                  const res = await github.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-                    package_type: 'nuget', package_name: pkg, org, state: 'active', per_page: 100
-                  });
-                  found = res.data.some(p => p.name === version);
-                  if (found) console.log(`✅ ${pkg} ${version} available`);
-                } catch (e) {
-                  if (e.status === 401 || e.status === 403) throw e;
-                  if (e.status !== 404) console.warn(`⚠️ ${pkg} attempt ${i+1}: ${e.message}`);
-                }
-                if (!found) {
-                  console.log(`⏳ Waiting for ${pkg}... (${i+1}/60)`);
-                  await new Promise(r => setTimeout(r, 15000));
-                }
-              }
-              if (!found) throw new Error(`❌ Timeout: ${pkg} ${version}`);
-            }
-            await new Promise(r => setTimeout(r, 10000));
+          script: *wait-script
 
   # ═══════════════════════════════════════════════════════
-  # WAVE 3: Client.Scripting, Client.Test (parallel)
+  # PLATFORM — WAVE 3: Client.Scripting, Client.Test (parallel)
   # ═══════════════════════════════════════════════════════
   wave-3-scripting:
     needs: [prepare, wait-wave-2]
@@ -396,8 +424,8 @@ jobs:
           repository: ${{ env.ORG }}/PayrollEngine.Client.Scripting
           event-type: release
           client-payload: >-
-            {"version":"${{ needs.prepare.outputs.lib_version }}","wave":"3",
-             "is_prerelease":"${{ needs.prepare.outputs.lib_prerelease }}",
+            {"version":"${{ needs.prepare.outputs.platform_version }}","wave":"3",
+             "is_prerelease":"${{ needs.prepare.outputs.platform_prerelease }}",
              "dry_run":"false"}
 
   wave-3-test:
@@ -411,8 +439,8 @@ jobs:
           repository: ${{ env.ORG }}/PayrollEngine.Client.Test
           event-type: release
           client-payload: >-
-            {"version":"${{ needs.prepare.outputs.lib_version }}","wave":"3",
-             "is_prerelease":"${{ needs.prepare.outputs.lib_prerelease }}",
+            {"version":"${{ needs.prepare.outputs.platform_version }}","wave":"3",
+             "is_prerelease":"${{ needs.prepare.outputs.platform_prerelease }}",
              "dry_run":"false"}
 
   wait-wave-3:
@@ -426,39 +454,15 @@ jobs:
     steps:
       - name: Wait for Wave 3 packages on GitHub Packages
         uses: actions/github-script@v8
+        env:
+          PKGS: payrollengine.client.scripting,payrollengine.client.test
+          VERSION: ${{ needs.prepare.outputs.platform_version }}
         with:
           github-token: ${{ secrets.PAT_DISPATCH }}
-          script: |
-            const org = '${{ env.ORG }}';
-            const version = '${{ needs.prepare.outputs.lib_version }}';
-            const pkgs = [
-              'payrollengine.client.scripting',
-              'payrollengine.client.test'
-            ];
-            for (const pkg of pkgs) {
-              let found = false;
-              for (let i = 0; i < 60 && !found; i++) {
-                try {
-                  const res = await github.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-                    package_type: 'nuget', package_name: pkg, org, state: 'active', per_page: 100
-                  });
-                  found = res.data.some(p => p.name === version);
-                  if (found) console.log(`✅ ${pkg} ${version} available`);
-                } catch (e) {
-                  if (e.status === 401 || e.status === 403) throw e;
-                  if (e.status !== 404) console.warn(`⚠️ ${pkg} attempt ${i+1}: ${e.message}`);
-                }
-                if (!found) {
-                  console.log(`⏳ Waiting for ${pkg}... (${i+1}/60)`);
-                  await new Promise(r => setTimeout(r, 15000));
-                }
-              }
-              if (!found) throw new Error(`❌ Timeout: ${pkg} ${version}`);
-            }
-            await new Promise(r => setTimeout(r, 10000));
+          script: *wait-script
 
   # ═══════════════════════════════════════════════════════
-  # WAVE 4: Client.Services
+  # PLATFORM — WAVE 4: Client.Services
   # ═══════════════════════════════════════════════════════
   wave-4-services:
     needs: [prepare, wait-wave-3]
@@ -471,8 +475,8 @@ jobs:
           repository: ${{ env.ORG }}/PayrollEngine.Client.Services
           event-type: release
           client-payload: >-
-            {"version":"${{ needs.prepare.outputs.lib_version }}","wave":"4",
-             "is_prerelease":"${{ needs.prepare.outputs.lib_prerelease }}",
+            {"version":"${{ needs.prepare.outputs.platform_version }}","wave":"4",
+             "is_prerelease":"${{ needs.prepare.outputs.platform_prerelease }}",
              "dry_run":"false"}
 
   wait-wave-4:
@@ -481,40 +485,66 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Wait for Client.Services on GitHub Packages
+      - name: Wait for Wave 4 packages on GitHub Packages
         uses: actions/github-script@v8
+        env:
+          PKGS: payrollengine.client.services
+          VERSION: ${{ needs.prepare.outputs.platform_version }}
         with:
           github-token: ${{ secrets.PAT_DISPATCH }}
-          script: |
-            const org = '${{ env.ORG }}';
-            const version = '${{ needs.prepare.outputs.lib_version }}';
-            const pkg = 'payrollengine.client.services';
-            let found = false;
-            for (let i = 0; i < 60 && !found; i++) {
-              try {
-                const res = await github.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-                  package_type: 'nuget', package_name: pkg, org, state: 'active', per_page: 100
-                });
-                found = res.data.some(p => p.name === version);
-                if (found) console.log(`✅ ${pkg} ${version} available`);
-              } catch (e) {
-                if (e.status === 401 || e.status === 403) throw e;
-                if (e.status !== 404) console.warn(`⚠️ Attempt ${i+1}: ${e.message}`);
-              }
-              if (!found) {
-                console.log(`⏳ Attempt ${i+1}/60...`);
-                await new Promise(r => setTimeout(r, 15000));
-              }
-            }
-            if (!found) throw new Error(`❌ Timeout: ${pkg} ${version}`);
-            await new Promise(r => setTimeout(r, 10000));
+          script: *wait-script
 
   # ═══════════════════════════════════════════════════════
-  # WAVE M: Mcp.Core
+  # LEX — WAVE L: Lex (no PE dependency)
+  # Starts after the guards; with the platform line after its breaking guard
+  # ═══════════════════════════════════════════════════════
+  wave-l-lex:
+    needs: [prepare, version-guard, breaking-change-guard]
+    if: |
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.version-guard.result == 'success' &&
+      needs.prepare.outputs.release_lex == 'true' &&
+      (needs.prepare.outputs.release_platform != 'true' || needs.breaking-change-guard.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: peter-evans/repository-dispatch@v4
+        with:
+          token: ${{ secrets.PAT_DISPATCH }}
+          repository: ${{ env.ORG }}/PayrollEngine.Lex
+          event-type: release
+          client-payload: >-
+            {"version":"${{ needs.prepare.outputs.lex_version }}","wave":"L",
+             "is_prerelease":"${{ needs.prepare.outputs.lex_prerelease }}",
+             "dry_run":"false"}
+
+  wait-wave-l:
+    needs: [prepare, wave-l-lex]
+    if: always() && needs.wave-l-lex.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Wait for Lex on GitHub Packages
+        uses: actions/github-script@v8
+        env:
+          PKGS: payrollengine.lex
+          VERSION: ${{ needs.prepare.outputs.lex_version }}
+        with:
+          github-token: ${{ secrets.PAT_DISPATCH }}
+          script: *wait-script
+
+  # ═══════════════════════════════════════════════════════
+  # MCP — WAVE M: Mcp.Core (depends on Client.Core)
+  # pe_version: platform version of this run, empty keeps Directory.Build.props
   # ═══════════════════════════════════════════════════════
   wave-m-mcp-core:
-    needs: [prepare, wait-wave-4]
-    if: always() && needs.wait-wave-4.result == 'success'
+    needs: [prepare, version-guard, wait-wave-4]
+    if: |
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.version-guard.result == 'success' &&
+      needs.prepare.outputs.release_mcp == 'true' &&
+      (needs.prepare.outputs.release_platform != 'true' || needs.wait-wave-4.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: peter-evans/repository-dispatch@v4
@@ -523,8 +553,9 @@ jobs:
           repository: ${{ env.ORG }}/PayrollEngine.Mcp.Core
           event-type: release
           client-payload: >-
-            {"version":"${{ needs.prepare.outputs.lib_version }}","wave":"M",
-             "is_prerelease":"${{ needs.prepare.outputs.lib_prerelease }}",
+            {"version":"${{ needs.prepare.outputs.mcp_version }}","wave":"M",
+             "is_prerelease":"${{ needs.prepare.outputs.mcp_prerelease }}",
+             "pe_version":"${{ needs.prepare.outputs.platform_version }}",
              "dry_run":"false"}
 
   wait-wave-m:
@@ -535,38 +566,23 @@ jobs:
     steps:
       - name: Wait for Mcp.Core on GitHub Packages
         uses: actions/github-script@v8
+        env:
+          PKGS: payrollengine.mcp.core
+          VERSION: ${{ needs.prepare.outputs.mcp_version }}
         with:
           github-token: ${{ secrets.PAT_DISPATCH }}
-          script: |
-            const org = '${{ env.ORG }}';
-            const version = '${{ needs.prepare.outputs.lib_version }}';
-            const pkg = 'payrollengine.mcp.core';
-            let found = false;
-            for (let i = 0; i < 60 && !found; i++) {
-              try {
-                const res = await github.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-                  package_type: 'nuget', package_name: pkg, org, state: 'active', per_page: 100
-                });
-                found = res.data.some(p => p.name === version);
-                if (found) console.log(`✅ ${pkg} ${version} available`);
-              } catch (e) {
-                if (e.status === 401 || e.status === 403) throw e;
-                if (e.status !== 404) console.warn(`⚠️ Attempt ${i+1}: ${e.message}`);
-              }
-              if (!found) {
-                console.log(`⏳ Attempt ${i+1}/60...`);
-                await new Promise(r => setTimeout(r, 15000));
-              }
-            }
-            if (!found) throw new Error(`❌ Timeout: ${pkg} ${version}`);
-            await new Promise(r => setTimeout(r, 10000));
+          script: *wait-script
 
   # ═══════════════════════════════════════════════════════
-  # WAVE M2: Mcp.Tools (depends on Mcp.Core)
+  # MCP — WAVE M2: Mcp.Tools (depends on Mcp.Core and Lex)
+  # lex_version: Lex version of this run, empty keeps Directory.Build.props
   # ═══════════════════════════════════════════════════════
   wave-m2-mcp-tools:
-    needs: [prepare, wait-wave-m]
-    if: always() && needs.wait-wave-m.result == 'success'
+    needs: [prepare, wait-wave-m, wait-wave-l]
+    if: |
+      always() &&
+      needs.wait-wave-m.result == 'success' &&
+      (needs.prepare.outputs.release_lex != 'true' || needs.wait-wave-l.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: peter-evans/repository-dispatch@v4
@@ -575,8 +591,9 @@ jobs:
           repository: ${{ env.ORG }}/PayrollEngine.Mcp.Tools
           event-type: release
           client-payload: >-
-            {"version":"${{ needs.prepare.outputs.lib_version }}","wave":"M2",
-             "is_prerelease":"${{ needs.prepare.outputs.lib_prerelease }}",
+            {"version":"${{ needs.prepare.outputs.mcp_version }}","wave":"M2",
+             "is_prerelease":"${{ needs.prepare.outputs.mcp_prerelease }}",
+             "lex_version":"${{ needs.prepare.outputs.lex_version }}",
              "dry_run":"false"}
 
   wait-wave-m2:
@@ -587,30 +604,46 @@ jobs:
     steps:
       - name: Wait for Mcp.Tools on GitHub Packages
         uses: actions/github-script@v8
+        env:
+          PKGS: payrollengine.mcp.tools
+          VERSION: ${{ needs.prepare.outputs.mcp_version }}
         with:
           github-token: ${{ secrets.PAT_DISPATCH }}
-          script: |
-            const org = '${{ env.ORG }}';
-            const version = '${{ needs.prepare.outputs.lib_version }}';
-            const pkg = 'payrollengine.mcp.tools';
-            let found = false;
-            for (let i = 0; i < 60 && !found; i++) {
-              try {
-                const res = await github.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-                  package_type: 'nuget', package_name: pkg, org, state: 'active', per_page: 100
-                });
-                found = res.data.some(p => p.name === version);
-                if (found) console.log(`✅ ${pkg} ${version} available`);
-              } catch (e) {
-                if (e.status === 401 || e.status === 403) throw e;
-                if (e.status !== 404) console.warn(`⚠️ Attempt ${i+1}: ${e.message}`);
-              }
-              if (!found) {
-                console.log(`⏳ Attempt ${i+1}/60...`);
-                await new Promise(r => setTimeout(r, 15000));
-              }
-            }
-            if (!found) throw new Error(`❌ Timeout: ${pkg} ${version}`);
-            await new Promise(r => setTimeout(r, 10000));
-            console.log('\n✅ All 10 lib packages available on GitHub Packages');
-            console.log('   Next step: trigger sync-nuget-org.yml manually');
+          script: *wait-script
+
+  # ═══════════════════════════════════════════════════════
+  # SUMMARY — fails if a requested line did not complete
+  # ═══════════════════════════════════════════════════════
+  summary:
+    needs: [prepare, wait-wave-4, wait-wave-l, wait-wave-m2]
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check published lines
+        run: |
+          FAILED=""
+          check() {
+            if [ "$1" = "true" ]; then
+              if [ "$2" = "success" ]; then
+                echo "  ✅ $3 $4"
+              else
+                echo "  ❌ $3 $4 ($2)"
+                FAILED="${FAILED} $3"
+              fi
+            else
+              echo "  ⏭️  $3 not published"
+            fi
+          }
+          echo "═══════════════════════════════════════════"
+          echo "  Lib Orchestrator — Summary"
+          echo "═══════════════════════════════════════════"
+          check "${{ needs.prepare.outputs.release_platform }}" "${{ needs.wait-wave-4.result }}" "Platform" "${{ needs.prepare.outputs.platform_version }}"
+          check "${{ needs.prepare.outputs.release_lex }}" "${{ needs.wait-wave-l.result }}" "Lex" "${{ needs.prepare.outputs.lex_version }}"
+          check "${{ needs.prepare.outputs.release_mcp }}" "${{ needs.wait-wave-m2.result }}" "MCP" "${{ needs.prepare.outputs.mcp_version }}"
+          if [ -n "${FAILED}" ]; then
+            echo "::error::Lines not completed:${FAILED}"
+            exit 1
+          fi
+          echo ""
+          echo "  Next step: trigger sync-nuget-org.yml per published line"
+          echo "═══════════════════════════════════════════"

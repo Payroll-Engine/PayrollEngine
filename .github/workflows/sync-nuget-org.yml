@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       lib_version:
-        description: 'Library version to sync (e.g. 0.10.0-beta.1)'
+        description: 'Library version to sync (e.g. 0.10.0-beta.1) — one version per run'
         required: true
       packages:
-        description: 'Packages to sync: all | Core | Serilog | Document | Client | Client.Core | Client.Scripting | Client.Test | Client.Services | Lex | Mcp.Core | Mcp.Tools | Mcp'
+        description: 'Packages to sync, comma-separated: all | Platform | Core | Serilog | Document | Client | Client.Core | Client.Scripting | Client.Test | Client.Services | Lex | Mcp | Mcp.Core | Mcp.Tools'
         required: false
         default: 'all'
 
@@ -68,12 +68,22 @@ jobs:
             // Suffix-based filter: "Core" matches only PayrollEngine.Core (not Client.Core).
             // "Client" matches all Client.* packages.
             // "Client.Core" matches only PayrollEngine.Client.Core.
-            const packages = filter === 'all'
+            // "Platform" matches the platform line (Core … Client.Services).
+            const platformLine = ['Core', 'Serilog', 'Document', 'Client'];
+            const terms = filter.split(',').map(t => t.trim()).filter(t => t)
+              .flatMap(t => t === 'Platform' ? platformLine : [t]);
+            const matches = (p, term) => {
+              const suffix = p.replace('PayrollEngine.', '');
+              return suffix === term || suffix.startsWith(term + '.');
+            };
+            const unmatched = terms.filter(t => t !== 'all' && !allPackages.some(p => matches(p, t)));
+            if (unmatched.length > 0) {
+              core.setFailed(`No packages matched filter: '${unmatched.join(', ')}'`);
+              return;
+            }
+            const packages = terms.includes('all')
               ? allPackages
-              : allPackages.filter(p => {
-                  const suffix = p.replace('PayrollEngine.', '');
-                  return suffix === filter || suffix.startsWith(filter + '.');
-                });
+              : allPackages.filter(p => terms.some(t => matches(p, t)));
 
             if (packages.length === 0) {
               core.setFailed(`No packages matched filter: '${filter}'`);

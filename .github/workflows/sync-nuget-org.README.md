@@ -57,11 +57,13 @@ Local or unsupported CI/CD publishing still requires a conventional NuGet API ke
 
 ## Package Filter
 
-The `packages` input accepts a suffix of the package name after `PayrollEngine.`:
+The `packages` input accepts a comma-separated list of suffixes of the package name after `PayrollEngine.`, or the name of a version line. A run syncs one version: sync lines with different versions in separate runs.
 
 | Value | Packages synced |
 |-------|-----------------|
 | `all` | All 10 packages |
+| `Platform` | The platform line: `Core`, `Serilog`, `Document` and the 4 `Client.*` packages |
+| `Lex,Mcp` | `PayrollEngine.Lex`, `PayrollEngine.Mcp.Core` and `PayrollEngine.Mcp.Tools` |
 | `Core` | `PayrollEngine.Core` only |
 | `Serilog` | `PayrollEngine.Serilog` only |
 | `Document` | `PayrollEngine.Document` only |
@@ -71,13 +73,14 @@ The `packages` input accepts a suffix of the package name after `PayrollEngine.`
 | `Client.Test` | `PayrollEngine.Client.Test` only |
 | `Client.Services` | `PayrollEngine.Client.Services` only |
 | `Lex` | `PayrollEngine.Lex` only |
+| `Mcp` | `PayrollEngine.Mcp.Core` and `PayrollEngine.Mcp.Tools` (the MCP line) |
 | `Mcp.Core` | `PayrollEngine.Mcp.Core` only |
 | `Mcp.Tools` | `PayrollEngine.Mcp.Tools` only |
 
 The filter uses suffix matching: `Core` matches only `PayrollEngine.Core`, not
 `PayrollEngine.Client.Core`. `Client` matches all four `Client.*` packages.
 
-If the filter matches no packages, the workflow fails immediately with a clear error message.
+If a term of the filter matches no package, the workflow fails immediately with a clear error message.
 
 ---
 

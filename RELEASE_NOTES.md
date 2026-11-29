@@ -1,6 +1,6 @@
 # Payroll Engine — Release Notes
 
-## v1.3.1 - Nov 2026
+## v1.3.1 - Dec 2026
 
 ### Highlights
 
@@ -103,11 +103,22 @@ Regulation objects are read and changed through the tenant routes `api/tenants/{
 
 ### MCP
 
-* `PayrollEngine.Mcp.Tools` 1.3.1 — version and reference change only (reference to `PayrollEngine.Lex` 1.3.1); tools and behavior are unchanged
+* `PayrollEngine.Mcp.Core` 1.3.1 — version change only; the public API is unchanged
+* `PayrollEngine.Mcp.Tools` 1.3.1 — version and reference change only (references `PayrollEngine.Mcp.Core` 1.3.1 and `PayrollEngine.Lex` 1.3.1); tools and behavior are unchanged
+
+### Packages
+
+From 1.3.1 the libraries are released in three version lines: the platform libraries, `PayrollEngine.Lex`, and the MCP libraries. A line is released only when it changes, so the package versions of one release can differ.
+
+| Line | Packages | Version |
+|:--|:--|:--|
+| Platform | `PayrollEngine.Core`, `Serilog`, `Document`, `Client.Core`, `Client.Scripting`, `Client.Test`, `Client.Services` | 1.3.0 (not released again) |
+| Lex | `PayrollEngine.Lex` | **1.3.1** |
+| MCP | `PayrollEngine.Mcp.Core`, `PayrollEngine.Mcp.Tools` | **1.3.1** |
 
 ### Apps
 
-The Backend and the Payroll Console are released as 1.3.1. The REST API routes, the Scripting API, and the database schema (1.2.0) are unchanged.
+The Backend and the Payroll Console are released as 1.3.1; both build on the platform libraries 1.3.0, the Payroll Console on `PayrollEngine.Lex` 1.3.1. The Web App and the MCP server have no change and stay at 1.3.0. The REST API routes, the Scripting API, and the database schema (1.2.0) are unchanged.
 
 **Behavior changes** — forecast jobs and tenant isolation, see [Backend](#backend) and [Security](#security); the location of the Payroll Console log file and the exit code `-1` (instead of `0`) for an unknown command or an unhandled error, see [Payroll Console](#payroll-console). Legal jobs and requests of a tenant on its own objects are unchanged.
 

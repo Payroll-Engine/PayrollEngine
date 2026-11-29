@@ -1,10 +1,17 @@
 name: Orchestrate Apps
 
 # ─────────────────────────────────────────────────────────────────────
-# App Orchestrator — OSS Apps (Wave W + Wave 5 + Umbrella Release)
+# App Orchestrator — OSS Apps (Wave 5 + Umbrella Release)
 #
-# Precondition (live): lib_version must be available on NuGet.org.
-# Precondition (dry-run): lib_version must be available on GitHub Packages.
+# The apps build on three library version lines:
+#   Platform  Core … Client.Services   Backend, Console, WebApp, Mcp.Server
+#   Lex       Lex                      Console (Mcp.Server through Mcp.Tools)
+#   MCP       Mcp.Core, Mcp.Tools      Mcp.Server
+# The versions of the lines can differ; release_version names the umbrella
+# release of the meta repository.
+#
+# Precondition (live): the line versions must be available on NuGet.org.
+# Precondition (dry-run): the line versions must be available on GitHub Packages.
 #
 # nuget_source controls which NuGet feed app repos use during build:
 #   nuget.org — live mode (default): identical to external PE users
@@ -16,9 +23,20 @@ name: Orchestrate Apps
 on:
   workflow_dispatch:
     inputs:
-      lib_version:
-        description: 'Library version (must be available on NuGet.org for live, GitHub Packages for dry-run)'
+      release_version:
+        description: 'Release version — umbrella release of the meta repository (e.g. 1.5.1)'
         required: true
+      platform_version:
+        description: 'Platform libraries version used by all apps (must be published)'
+        required: true
+      lex_version:
+        description: 'Lex version (required with Console or McpServer)'
+        required: false
+        default: ''
+      mcp_version:
+        description: 'MCP libraries version (required with McpServer)'
+        required: false
+        default: ''
       backend_version:
         description: 'Backend version (leave empty to skip)'
         required: false
@@ -59,8 +77,11 @@ jobs:
   prepare:
     runs-on: ubuntu-latest
     outputs:
-      lib_version:           ${{ steps.resolve.outputs.lib_version }}
-      intended_lib_version:  ${{ steps.resolve.outputs.intended_lib_version }}
+      release_version:       ${{ steps.resolve.outputs.release_version }}
+      release_prerelease:    ${{ steps.resolve.outputs.release_prerelease }}
+      platform_version:      ${{ steps.resolve.outputs.platform_version }}
+      lex_version:           ${{ steps.resolve.outputs.lex_version }}
+      mcp_version:           ${{ steps.resolve.outputs.mcp_version }}
       build_backend:         ${{ steps.resolve.outputs.build_backend }}
       build_console:         ${{ steps.resolve.outputs.build_console }}
       build_webapp:          ${{ steps.resolve.outputs.build_webapp }}
@@ -78,8 +99,38 @@ jobs:
         run: |
           DRY_RUN="${{ inputs.dry_run }}"
           echo "dry_run=${DRY_RUN}" >> $GITHUB_OUTPUT
-          echo "intended_lib_version=${{ inputs.lib_version }}" >> $GITHUB_OUTPUT
-          echo "lib_version=${{ inputs.lib_version }}" >> $GITHUB_OUTPUT
+
+          RELEASE_VERSION="$(echo "${{ inputs.release_version }}" | xargs)"
+          PLATFORM_VERSION="$(echo "${{ inputs.platform_version }}" | xargs)"
+          LEX_VERSION="$(echo "${{ inputs.lex_version }}" | xargs)"
+          MCP_VERSION="$(echo "${{ inputs.mcp_version }}" | xargs)"
+          echo "release_version=${RELEASE_VERSION}" >> $GITHUB_OUTPUT
+          echo "platform_version=${PLATFORM_VERSION}" >> $GITHUB_OUTPUT
+          echo "lex_version=${LEX_VERSION}" >> $GITHUB_OUTPUT
+          echo "mcp_version=${MCP_VERSION}" >> $GITHUB_OUTPUT
+          if [[ "${RELEASE_VERSION}" == *-* ]]; then
+            echo "release_prerelease=true" >> $GITHUB_OUTPUT
+          else
+            echo "release_prerelease=false" >> $GITHUB_OUTPUT
+          fi
+
+          ERRORS=""
+          if [ -n "${{ inputs.console_version }}" ] && [ -z "${LEX_VERSION}" ]; then
+            ERRORS="${ERRORS}lex_version is required with console_version. "
+          fi
+          if [ -n "${{ inputs.mcpserver_version }}" ]; then
+            if [ -z "${LEX_VERSION}" ] || [ -z "${MCP_VERSION}" ]; then
+              ERRORS="${ERRORS}lex_version and mcp_version are required with mcpserver_version. "
+            fi
+            # Mcp.Server references Mcp.Core and Mcp.Tools through PayrollEngineVersion
+            if [ "${MCP_VERSION}" != "${PLATFORM_VERSION}" ]; then
+              ERRORS="${ERRORS}mcpserver_version requires mcp_version = platform_version (Mcp.Server has no McpVersion property yet). "
+            fi
+          fi
+          if [ -n "${ERRORS}" ]; then
+            echo "::error::${ERRORS}"
+            exit 1
+          fi
 
           NUGET_SOURCE="${{ inputs.nuget_source }}"
           if [ -z "${NUGET_SOURCE}" ]; then
@@ -122,7 +173,10 @@ jobs:
           echo "  App Orchestrator"
           echo "═══════════════════════════════════════════"
           echo "  Dry run:        ${{ inputs.dry_run }}"
-          echo "  lib_version:    ${{ inputs.lib_version }}"
+          echo "  Release:        ${{ inputs.release_version }}"
+          echo "  Platform libs:  ${{ inputs.platform_version }}"
+          echo "  Lex:            ${{ inputs.lex_version || '(not used)' }}"
+          echo "  MCP libs:       ${{ inputs.mcp_version || '(not used)' }}"
           echo "  NuGet source:   ${{ steps.resolve.outputs.nuget_source }}"
           echo "  Backend:        ${{ inputs.backend_version || '(skip)' }}"
           echo "  Console:        ${{ inputs.console_version || '(skip)' }}"
@@ -132,9 +186,10 @@ jobs:
 
   # ═══════════════════════════════════════════════════════
   # VERSION GUARD — always runs (dry-run and live)
-  # Live:     lib_version must be on NuGet.org (all 10 packages)
-  # Dry-run:  lib_version must be on GitHub Packages (all 10 packages)
+  # Live:     line versions must be on NuGet.org
+  # Dry-run:  line versions must be on GitHub Packages
   # Always:   app tags and ghcr.io images must not yet exist
+  # Live:     umbrella release must not yet exist
   # ═══════════════════════════════════════════════════════
   version-guard:
     needs: prepare
@@ -142,54 +197,65 @@ jobs:
     steps:
       - name: Check lib availability and app version conflicts
         uses: actions/github-script@v8
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
+          PLATFORM_VERSION: ${{ needs.prepare.outputs.platform_version }}
+          LEX_VERSION: ${{ needs.prepare.outputs.lex_version }}
+          MCP_VERSION: ${{ needs.prepare.outputs.mcp_version }}
         with:
           github-token: ${{ secrets.PAT_DISPATCH }}
           script: |
             const org = '${{ env.ORG }}';
-            const libVersion = '${{ needs.prepare.outputs.intended_lib_version }}';
             const nugetSource = '${{ needs.prepare.outputs.nuget_source }}';
             const isDryRun = '${{ needs.prepare.outputs.dry_run }}' === 'true';
             const errors = [];
 
-            const libs = [
+            const platformLibs = [
               'PayrollEngine.Core', 'PayrollEngine.Serilog', 'PayrollEngine.Document',
               'PayrollEngine.Client.Core', 'PayrollEngine.Client.Scripting',
-              'PayrollEngine.Client.Test', 'PayrollEngine.Client.Services',
-              'PayrollEngine.Lex', 'PayrollEngine.Mcp.Core', 'PayrollEngine.Mcp.Tools'
+              'PayrollEngine.Client.Test', 'PayrollEngine.Client.Services'
             ];
+            const libs = platformLibs.map(name => ({ name, version: process.env.PLATFORM_VERSION }));
+            if (process.env.LEX_VERSION) {
+              libs.push({ name: 'PayrollEngine.Lex', version: process.env.LEX_VERSION });
+            }
+            if (process.env.MCP_VERSION) {
+              libs.push({ name: 'PayrollEngine.Mcp.Core', version: process.env.MCP_VERSION });
+              libs.push({ name: 'PayrollEngine.Mcp.Tools', version: process.env.MCP_VERSION });
+            }
 
             // ── Lib Precondition ──────────────────────────────────
             if (nugetSource === 'nuget.org') {
-              console.log(`\n📦 Checking lib_version ${libVersion} on NuGet.org\n`);
-              for (const lib of libs) {
-                const url = `https://api.nuget.org/v3-flatcontainer/${lib.toLowerCase()}/${libVersion}/${lib.toLowerCase()}.${libVersion}.nupkg`;
+              console.log(`\n📦 Checking lib versions on NuGet.org\n`);
+              for (const { name, version } of libs) {
+                const url = `https://api.nuget.org/v3-flatcontainer/${name.toLowerCase()}/${version}/${name.toLowerCase()}.${version}.nupkg`;
                 try {
                   const res = await fetch(url, { method: 'HEAD' });
                   if (res.ok) {
-                    console.log(`  ✅ ${lib} ${libVersion} — NuGet.org`);
+                    console.log(`  ✅ ${name} ${version} — NuGet.org`);
                   } else {
-                    errors.push(`${lib}: version ${libVersion} not found on NuGet.org (HTTP ${res.status})`);
+                    errors.push(`${name}: version ${version} not found on NuGet.org (HTTP ${res.status})`);
                   }
                 } catch (e) {
-                  errors.push(`${lib}: NuGet.org check failed — ${e.message}`);
+                  errors.push(`${name}: NuGet.org check failed — ${e.message}`);
                 }
               }
             } else {
-              console.log(`\n📦 Checking lib_version ${libVersion} on GitHub Packages (dry-run)\n`);
-              for (const lib of libs) {
+              console.log(`\n📦 Checking lib versions on GitHub Packages (dry-run)\n`);
+              for (const { name, version } of libs) {
                 try {
                   const pkgs = await github.rest.packages.getAllPackageVersionsForPackageOwnedByOrg({
-                    package_type: 'nuget', package_name: lib.toLowerCase(), org,
+                    package_type: 'nuget', package_name: name.toLowerCase(), org,
                     state: 'active', per_page: 100
                   });
-                  if (pkgs.data.some(p => p.name === libVersion)) {
-                    console.log(`  ✅ ${lib} ${libVersion} — GitHub Packages`);
+                  if (pkgs.data.some(p => p.name === version)) {
+                    console.log(`  ✅ ${name} ${version} — GitHub Packages`);
                   } else {
-                    errors.push(`${lib}: version ${libVersion} not found on GitHub Packages — run Lib Orchestrator (dry-run) first`);
+                    errors.push(`${name}: version ${version} not found on GitHub Packages — run Lib Orchestrator (dry-run) first`);
                   }
                 } catch (e) {
                   if (e.status === 401 || e.status === 403) throw e;
-                  errors.push(`${lib}: GitHub Packages check failed — ${e.message}`);
+                  errors.push(`${name}: GitHub Packages check failed — ${e.message}`);
                 }
               }
             }
@@ -241,6 +307,13 @@ jobs:
                 console.log(`  ✅ ${repo} v${version}`);
               }
             }
+
+            // ── Umbrella Release ──────────────────────────────────
+            const umbrellaTag = `v${process.env.RELEASE_VERSION}`;
+            try {
+              await github.rest.repos.getReleaseByTag({ owner: org, repo: 'PayrollEngine', tag: umbrellaTag });
+              errors.push(`PayrollEngine: umbrella release '${umbrellaTag}' already exists`);
+            } catch (e) { if (e.status !== 404) throw e; }
 
             if (errors.length > 0) {
               core.setFailed([
@@ -300,7 +373,7 @@ jobs:
             -BaselineRef "HEAD~1" `
             -SkipReleaseNotes `
             -RequireSwagger `
-            -PayrollEngineVersion "${{ needs.prepare.outputs.lib_version }}" `
+            -PayrollEngineVersion "${{ needs.prepare.outputs.platform_version }}" `
             -ReportPath "breaking-changes-apps.md"
           $ec = $LASTEXITCODE
           "exit_code=$ec" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -361,6 +434,7 @@ jobs:
               "version": "${{ steps.ver.outputs.version }}",
               "is_prerelease": "${{ needs.prepare.outputs.backend_prerelease }}",
               "nuget_source": "${{ needs.prepare.outputs.nuget_source }}",
+              "pe_version": "${{ needs.prepare.outputs.platform_version }}",
               "dry_run": "${{ needs.prepare.outputs.dry_run }}"
             }
 
@@ -392,6 +466,8 @@ jobs:
               "version": "${{ steps.ver.outputs.version }}",
               "is_prerelease": "${{ needs.prepare.outputs.console_prerelease }}",
               "nuget_source": "${{ needs.prepare.outputs.nuget_source }}",
+              "pe_version": "${{ needs.prepare.outputs.platform_version }}",
+              "lex_version": "${{ needs.prepare.outputs.lex_version }}",
               "dry_run": "${{ needs.prepare.outputs.dry_run }}"
             }
 
@@ -423,6 +499,7 @@ jobs:
               "version": "${{ steps.ver.outputs.version }}",
               "is_prerelease": "${{ needs.prepare.outputs.webapp_prerelease }}",
               "nuget_source": "${{ needs.prepare.outputs.nuget_source }}",
+              "pe_version": "${{ needs.prepare.outputs.platform_version }}",
               "dry_run": "${{ needs.prepare.outputs.dry_run }}"
             }
 
@@ -454,6 +531,7 @@ jobs:
               "version": "${{ steps.ver.outputs.version }}",
               "is_prerelease": "${{ needs.prepare.outputs.mcpserver_prerelease }}",
               "nuget_source": "${{ needs.prepare.outputs.nuget_source }}",
+              "pe_version": "${{ needs.prepare.outputs.platform_version }}",
               "dry_run": "${{ needs.prepare.outputs.dry_run }}"
             }
 
@@ -532,7 +610,7 @@ jobs:
             } >> $GITHUB_OUTPUT
             echo "✅ RELEASE_NOTES.md found"
           else
-            echo "content=Release v${{ needs.prepare.outputs.lib_version }}" >> $GITHUB_OUTPUT
+            echo "content=Release v${{ needs.prepare.outputs.release_version }}" >> $GITHUB_OUTPUT
             echo "⚠️ RELEASE_NOTES.md not found — using fallback"
           fi
 
@@ -540,25 +618,34 @@ jobs:
         id: notes
         env:
           RELEASE_NOTES_CONTENT: ${{ steps.release_notes.outputs.content }}
+          PLATFORM_VERSION: ${{ needs.prepare.outputs.platform_version }}
+          LEX_VERSION: ${{ needs.prepare.outputs.lex_version }}
+          MCP_VERSION: ${{ needs.prepare.outputs.mcp_version }}
         uses: actions/github-script@v8
         with:
           script: |
-            const libVersion = '${{ needs.prepare.outputs.lib_version }}';
-            const libPre = '${{ needs.prepare.outputs.any_prerelease }}' === 'true';
             let body = (process.env.RELEASE_NOTES_CONTENT || '').trim() + '\n';
-            body += `\n---\n\n## 📦 NuGet Packages (v${libVersion})\n\n`;
-            body += `| Package | GitHub Packages | NuGet.org |\n|---------|----------------|----------|\n`;
+            body += `\n---\n\n## 📦 NuGet Packages\n\n`;
+            body += `| Package | Line | GitHub Packages | NuGet.org |\n|---------|------|----------------|----------|\n`;
             const libs = [
               'PayrollEngine.Core', 'PayrollEngine.Serilog', 'PayrollEngine.Document',
               'PayrollEngine.Client.Core', 'PayrollEngine.Client.Scripting',
-              'PayrollEngine.Client.Test', 'PayrollEngine.Client.Services',
-              'PayrollEngine.Lex', 'PayrollEngine.Mcp.Core', 'PayrollEngine.Mcp.Tools'
-            ];
-            for (const lib of libs) {
-              const ghUrl = `https://github.com/Payroll-Engine/${lib}/packages`;
-              const nugetUrl = `https://www.nuget.org/packages/${lib}/${libVersion}`;
-              body += `| ${lib} | [${libVersion}](${ghUrl}) | `;
-              body += libPre ? '_pending sync_' : `[${libVersion}](${nugetUrl})`;
+              'PayrollEngine.Client.Test', 'PayrollEngine.Client.Services'
+            ].map(name => ({ name, line: 'Platform', version: process.env.PLATFORM_VERSION }));
+            if (process.env.LEX_VERSION) {
+              libs.push({ name: 'PayrollEngine.Lex', line: 'Lex', version: process.env.LEX_VERSION });
+            }
+            if (process.env.MCP_VERSION) {
+              libs.push({ name: 'PayrollEngine.Mcp.Core', line: 'MCP', version: process.env.MCP_VERSION });
+              libs.push({ name: 'PayrollEngine.Mcp.Tools', line: 'MCP', version: process.env.MCP_VERSION });
+            }
+            // The version guard confirmed the versions on NuGet.org only with nuget_source nuget.org
+            const onNugetOrg = '${{ needs.prepare.outputs.nuget_source }}' === 'nuget.org';
+            for (const { name, line, version } of libs) {
+              const ghUrl = `https://github.com/Payroll-Engine/${name}/packages`;
+              const nugetUrl = `https://www.nuget.org/packages/${name}/${version}`;
+              body += `| ${name} | ${line} | [${version}](${ghUrl}) | `;
+              body += onNugetOrg ? `[${version}](${nugetUrl})` : '_pending sync_';
               body += ` |\n`;
             }
             const apps = [
@@ -581,10 +668,10 @@ jobs:
       - name: Create umbrella release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ needs.prepare.outputs.lib_version }}
-          name: PayrollEngine v${{ needs.prepare.outputs.lib_version }}
+          tag_name: v${{ needs.prepare.outputs.release_version }}
+          name: PayrollEngine v${{ needs.prepare.outputs.release_version }}
           body: ${{ steps.notes.outputs.result }}
-          prerelease: ${{ needs.prepare.outputs.any_prerelease }}
+          prerelease: ${{ needs.prepare.outputs.release_prerelease }}
 
       - name: Download swagger.json from Backend release
         if: needs.prepare.outputs.build_backend == 'true'
@@ -613,5 +700,5 @@ jobs:
         if: needs.prepare.outputs.build_backend == 'true'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ needs.prepare.outputs.lib_version }}
+          tag_name: v${{ needs.prepare.outputs.release_version }}
           files: swagger.json
