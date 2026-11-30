@@ -90,9 +90,18 @@ Regulation objects are read and changed through the tenant routes `api/tenants/{
 * The extension loader ignores folders in `extensions` whose name starts with a dot (staging and backup folders of the installation)
 * **Exit codes** — `5` invalid arguments, `6` invalid package, another installed version without `/overwrite` or extension not installed, `-1` extension folder in use
 
+**Lex commands.**
+
+* `LexVerifySource` reads the new number formats of `PayrollEngine.Lex` 1.3.1 (see [Lex](#lex)); a partial result also lists the numbers found only next to another year
+
+**Fixes**
+
+* The load test report (Markdown) and the range value of lookup values imported from Excel use the invariant culture; numbers no longer depend on the culture of the machine
+* The setup case files of the load test and the collector results of the employee payrun tests are ordered ordinally, independent of the culture
+
 ### Lex
 
-`PayrollEngine.Lex` 1.3.1 adds the packaging of lex packages. Existing public signatures are unchanged.
+`PayrollEngine.Lex` 1.3.1 adds the packaging of lex packages and reads more number formats in the source verification. Existing public signatures are unchanged.
 
 * New namespace `PayrollEngine.Lex.Packaging` — create, read, install, list, verify, remove and compare lex packages (`LexPackageBuilder`, `PackageInstaller`, `LexPackageStore`, `LexPackageDiff`) and handle server packages (`ServerPackageStore`, `ServerPackageManifest`); the Payroll Console commands are thin wrappers over it
 * Installation result — `PackageInstallOutcome.Repaired`: the same version with the same content whose installed files differ from the package is replaced; the first difference is the first warning of the result. `ServerPackageStore.InstallAsync` returns `ServerInstallResult` (outcome, manifest, folder, expected outcome for a dry run, warnings), like `LexPackageStore.InstallAsync` returns `LexInstallResult`
@@ -100,6 +109,19 @@ Regulation objects are read and changed through the tenant routes `api/tenants/{
 * `SnapshotLexInfo` (new) — maps a snapshot to the answer model of `ILexSource`: a snapshot is a sealed state, so its state and the state of every entry are `Current`
 * `StoreLexSource` (new, `ILexSource`) — reads the snapshots of the lex packages installed in a package store; versions without installation record are skipped, damaged versions are listed with their error
 * Schema `lex-package.schema.json` (embedded resource) for the package declaration `lex-package.json`; the Payroll Console ships it as `PayrollEngine.LexPackage.schema.json` in `Schemas`
+
+**Source verification — number formats.** The number lookup of the source verification reads:
+
+* Scale abbreviations directly after an amount with a currency sign (`$10m`, `$1.5bn`, `$250k`); without currency sign or with a space (`10m`, `$10 m`) it is no amount
+* Minor currency units after a number (`91 cents` is 0.91), case-sensitive, also when the unit starts the next line
+* Written dates with day, month name and year (`1 January 2026`) as `yyyymmdd` values (20260101), rated positive
+* Percent columns: in a table with tab-separated cells (HTML, docx, odt) a column whose header is a percent sign or percent word only (`Rate (%)`) holds percentages, so `12.00` matches 0.12
+* A middle dot, dot operator or bullet operator between two digits is a decimal point (`4⋅85%` is 0.0485)
+* HTML tables: paragraphs, line breaks and lists inside a table cell are read as spaces, so a table row stays one line with tab-separated cells; a table inside a cell is read as its own table
+* A `Partial` result lists the year-weak numbers among its found numbers in `SourceResult.Ambiguity`, so a fixed missing number does not reveal a year finding only on the next run
+* Language files: new optional word arrays `scaleAbbreviations` and `minorUnits`, validated on load (letters only for abbreviations, factor between 0 and 1 for minor units); the shipped language files define the minor units of their language, the English file also the scale abbreviations `k`, `m`, `bn`
+
+A newly readable number can stand next to another year and is then rated year-weak like any other hit. The shipped language files changed, so the language hash in the method of automatic verification records changes and the next run of `LexVerifySource` renews these records.
 
 ### MCP
 
