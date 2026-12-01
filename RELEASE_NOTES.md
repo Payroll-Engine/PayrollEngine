@@ -32,7 +32,8 @@
 **Fixes**
 
 * The regulation list returns the number of items that matches the list: the count of a paged regulation query includes the shared regulations the tenant consumes, as the list does
-* `GET` of a regulation case field binds the case field id of the route (`.../cases/{caseId}/fields/{fieldId}`); the action declared the id as `caseFieldId`, so the id of the route was not bound. The OpenAPI document names the path parameter `fieldId`
+* `GET` of a regulation case field binds the case field id of the route (`.../cases/{caseId}/fields/{fieldId}`); the action declared the id as `caseFieldId`, so the id of the route was not bound. The OpenAPI document names the path parameter `fieldId` (integer) and no longer lists the query parameter `caseFieldId` (**breaking change** for clients generated from the 1.3.0 document: regenerate them; a query parameter `caseFieldId` is ignored). The route is unchanged
+* The OpenAPI document `swagger.json` is regenerated from the 1.3.1 build. It now lists endpoints that already existed in 1.3.0 (admin information, bulk employee and case creation, lookup ranges, payrun job import and preview, system actions and properties) and the corrected case relation audit routes, and no longer lists the tenant route `actions` and the type `RetroTimeType`
 * Retro payrun jobs of a forecast whose name contains a single quote no longer break the job filter; the quote is escaped
 * The action parser no longer fails on an action line that produces no code
 
