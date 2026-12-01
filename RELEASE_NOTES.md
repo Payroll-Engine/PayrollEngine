@@ -4,13 +4,13 @@
 
 ### Highlights
 
-* **Behavior change — forecast jobs** — a forecast job reads the results of its own forecast in payrun result queries. Legal jobs are unchanged. Scripts that read results of earlier periods or runs from a forecast job can return different values than with 1.3.0 (see [Backend](#backend))
-* **Tenant isolation hardening** — objects of regulations are readable only for tenants that own the regulation or consume it through a regulation share, changes only for the owner, and nested objects must belong to the regulation in the route (see [Security](#security))
-* **Behavior change — Payroll Console exit codes** — an unknown command or an unhandled error ends with exit code `-1` instead of `0` (see [Payroll Console](#payroll-console))
-* **Behavior change — Payroll Console log location** — the console writes its log file to a fixed folder of the current user instead of the folder `logs` of the working directory (see [Payroll Console](#payroll-console))
 * **Lex packages** — the Payroll Console packs, installs, lists and removes lex packages (`.lexpkg`) with the new commands `LexPack`, `LexInstall`, `LexPackages` and `LexUninstall`, and compares two package versions with `LexDiff` (see [Payroll Console](#payroll-console))
 * **Server packages** — the Payroll Console installs, lists, configures and removes server packages (`.mcppkg`) with the new commands `McpInstall`, `McpServers`, `McpConfig` and `McpUninstall` (see [Payroll Console](#payroll-console))
 * **Extension packages** — the Payroll Console installs and removes console extensions from a package (zip) with the new commands `ExtensionInstall` and `ExtensionUninstall`, without the sources of the extension (see [Payroll Console](#payroll-console))
+* **Tenant isolation hardening** — objects of regulations are readable only for tenants that own the regulation or consume it through a regulation share, changes only for the owner, and nested objects must belong to the regulation in the route (see [Security](#security))
+* **Behavior change — forecast jobs** — a forecast job reads the results of its own forecast in payrun result queries. Legal jobs are unchanged. Scripts that read results of earlier periods or runs from a forecast job can return different values than with 1.3.0 (see [Backend](#backend))
+* **Behavior change — Payroll Console exit codes** — an unknown command or an unhandled error ends with exit code `-1` instead of `0` (see [Payroll Console](#payroll-console))
+* **Behavior change — Payroll Console log location** — the console writes its log file to a fixed folder of the current user instead of the folder `logs` of the working directory (see [Payroll Console](#payroll-console))
 
 ### Backend
 
@@ -50,17 +50,6 @@ Regulation objects are read and changed through the tenant routes `api/tenants/{
 
 ### Payroll Console
 
-**Behavior change — exit codes.** An unknown command (for example a command of an extension that is not installed) and any unhandled exception end with exit code `-1` (`GenericError`); before, the console ended with exit code `0`, so a pipeline step looked successful. Scripts and pipelines that treated exit code `0` after such an error as success now see a failure. Commands that end normally keep their exit codes.
-
-* The error handling runs in `CommandRunner`; `ProgramEnd` runs after an error as well and waits for a key only in the wait mode the console is started with
-
-**Behavior change — log location.** The log file location is now set in the code of the console. The shipped `appsettings.json` no longer contains the file path of the log (`path`) and the unused key `pathWindows`.
-
-* **New default** — `<LocalApplicationData>/PayrollEngine/Console/logs/log-<yyyyMMdd>.log`: on Windows `%LOCALAPPDATA%\PayrollEngine\Console\logs`, on Linux `$XDG_DATA_HOME/PayrollEngine/Console/logs` or `~/.local/share/PayrollEngine/Console/logs`, on macOS `~/Library/Application Support/PayrollEngine/Console/logs`. The console no longer creates a folder `logs` in the working directory. Rolling (daily, 7 files) is unchanged
-* **Existing configuration** — a file path set in the `Serilog` section of `appsettings.json` applies as before, with the same meaning (a relative path is relative to the working directory). An `appsettings.json` of an earlier release that still contains `"path": "logs/log-.log"` therefore keeps writing to the working directory; remove the setting to use the new default
-* **Unusable folder** — if the default folder cannot be created, the console writes a warning to stderr and runs without a log file
-* Scripts or monitoring that read the log file from the working directory must use the new location
-
 **Lex packages.** A lex package (`.lexpkg`) delivers the frozen snapshots of data satellites as one file. The new commands need no backend connection; they are thin wrappers over the namespace `PayrollEngine.Lex.Packaging` of `PayrollEngine.Lex` 1.3.1.
 
 * `LexPack` — create a package from the declaration `lex-package.json` (`/dryrun`, `Output:`, `Evidence:`, `/schema`). The declaration schema is `PayrollEngine.LexPackage.schema.json` in `Schemas`. All findings of a rejected declaration are listed; a package file is never overwritten
@@ -93,6 +82,17 @@ Regulation objects are read and changed through the tenant routes `api/tenants/{
 **Lex commands.**
 
 * `LexVerifySource` reads the new number formats of `PayrollEngine.Lex` 1.3.1 (see [Lex](#lex)); a partial result also lists the numbers found only next to another year
+
+**Behavior change — exit codes.** An unknown command (for example a command of an extension that is not installed) and any unhandled exception end with exit code `-1` (`GenericError`); before, the console ended with exit code `0`, so a pipeline step looked successful. Scripts and pipelines that treated exit code `0` after such an error as success now see a failure. Commands that end normally keep their exit codes.
+
+* The error handling runs in `CommandRunner`; `ProgramEnd` runs after an error as well and waits for a key only in the wait mode the console is started with
+
+**Behavior change — log location.** The log file location is now set in the code of the console. The shipped `appsettings.json` no longer contains the file path of the log (`path`) and the unused key `pathWindows`.
+
+* **New default** — `<LocalApplicationData>/PayrollEngine/Console/logs/log-<yyyyMMdd>.log`: on Windows `%LOCALAPPDATA%\PayrollEngine\Console\logs`, on Linux `$XDG_DATA_HOME/PayrollEngine/Console/logs` or `~/.local/share/PayrollEngine/Console/logs`, on macOS `~/Library/Application Support/PayrollEngine/Console/logs`. The console no longer creates a folder `logs` in the working directory. Rolling (daily, 7 files) is unchanged
+* **Existing configuration** — a file path set in the `Serilog` section of `appsettings.json` applies as before, with the same meaning (a relative path is relative to the working directory). An `appsettings.json` of an earlier release that still contains `"path": "logs/log-.log"` therefore keeps writing to the working directory; remove the setting to use the new default
+* **Unusable folder** — if the default folder cannot be created, the console writes a warning to stderr and runs without a log file
+* Scripts or monitoring that read the log file from the working directory must use the new location
 
 **Fixes**
 
